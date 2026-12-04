@@ -227,7 +227,10 @@ function registerShortcuts(config: ShortcutConfig) {
   };
 
   safeRegister(config.toggleWindow, () => {
-    if (!mainWindow) return;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createWindow();
+      return;
+    }
     if (mainWindow.isVisible()) {
       mainWindow.hide();
     } else {
@@ -285,7 +288,10 @@ function setupTray() {
     ]);
     tray.setContextMenu(contextMenu);
     tray.on('click', () => {
-      if (!mainWindow) return;
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow();
+        return;
+      }
       if (mainWindow.isVisible()) mainWindow.hide();
       else {
         mainWindow.show();
@@ -535,15 +541,24 @@ function setupIPC() {
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
+const showOrCreateMainWindow = () => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  if (process.platform === 'darwin') {
+    app.focus({ steal: true });
+  }
+};
+
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    showOrCreateMainWindow();
   });
 
   app.whenReady().then(() => {
@@ -553,11 +568,7 @@ if (!gotSingleInstanceLock) {
     registerShortcuts(DEFAULT_SHORTCUTS);
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow();
-      } else {
-        mainWindow?.show();
-      }
+      showOrCreateMainWindow();
     });
   });
 }
