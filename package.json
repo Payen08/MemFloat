@@ -1,0 +1,56 @@
+{
+  "name": "memfloat-desktop",
+  "version": "1.0.0",
+  "description": "轻量级、支持 AI 模型辅助背诵的桌面记忆工具 V1.0",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev:vite": "vite",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "dev:electron": "wait-on http://localhost:5173 && NODE_ENV=development electron .",
+    "dev": "npm run build:electron && concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
+    "build": "vite build && npm run build:electron",
+    "start": "npm run build && electron .",
+    "package": "npm run build && electron-builder"
+  },
+  "dependencies": {
+    "lucide-react": "^0.460.0",
+    "mammoth": "^1.8.0",
+    "msedge-tts": "^2.0.4",
+    "pdf-parse": "^1.1.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.0",
+    "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "com.memfloat.desktop",
+    "productName": "MemFloat 桌面记忆工具",
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.education",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    }
+  }
+}
