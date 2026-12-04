@@ -123,7 +123,11 @@ export default function App() {
             ...DEFAULT_SETTINGS,
             ...(loaded.settings || {}),
             ttsProvider:
-              loaded.settings?.ttsProvider === 'api' ? 'api' : 'neural',
+              loaded.settings?.ttsProvider === 'api' ||
+              loaded.settings?.ttsProvider === 'system' ||
+              loaded.settings?.ttsProvider === 'neural'
+                ? loaded.settings.ttsProvider
+                : 'neural',
             shortcuts: {
               ...DEFAULT_SETTINGS.shortcuts,
               ...(loaded.settings?.shortcuts || {}),
@@ -777,14 +781,26 @@ export default function App() {
     }));
   };
 
-  // Full Settings save
+  // Full Settings save (persist immediately to avoid losing settings on quick quit)
   const handleSaveSettings = (next: AppSettings) => {
     if (window.electronAPI) {
       window.electronAPI.setAutoLaunch(next.autoLaunch);
       window.electronAPI.registerShortcuts(next.shortcuts);
       window.electronAPI.setOpacity(next.opacity);
     }
-    setState((prev) => ({ ...prev, settings: next }));
+    setState((prev) => {
+      const nextState: AppState = { ...prev, settings: next };
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (window.electronAPI) {
+        window.electronAPI.saveData(nextState as unknown as Record<string, unknown>);
+      } else {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(nextState));
+      }
+      return nextState;
+    });
     showToast('系统设置已保存');
   };
 
