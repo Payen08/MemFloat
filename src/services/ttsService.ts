@@ -17,6 +17,83 @@ export const NEURAL_VOICE_PRESETS: VoiceOption[] = [
 
 const ROBOTIC_VOICES_RE = /eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley/i;
 
+/**
+ * Strip Markdown syntax so TTS reads clean natural prose instead of formatting symbols.
+ */
+export function stripMarkdownForSpeech(raw: string): string {
+  let text = raw.replace(/\r\n/g, '\n');
+
+  // Remove HTML comments
+  text = text.replace(/<!--[\s\S]*?-->/g, '');
+
+  // Strip fenced code block markers (keep inner content)
+  text = text.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n?/gm, '');
+
+  // Remove reference-style link definitions: [id]: https://...
+  text = text.replace(/^[ \t]*\[[^\]]+\]:[ \t]*\S+[^\n]*$/gm, '');
+
+  // Images: ![alt](url) -> alt
+  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
+
+  // Inline links: [label](url) -> label
+  text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+
+  // Reference links: [label][id] -> label
+  text = text.replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
+
+  // Horizontal rules: ---, ***, ___
+  text = text.replace(/^[ \t]*([-*_][ \t]*){3,}$/gm, '');
+
+  // Markdown table alignment rows: | --- | :---: |
+  text = text.replace(/^[ \t]*\|?(?:[ \t]*:?-{2,}:?[ \t]*\|)+[ \t]*:?-{2,}:?[ \t]*\|?[ \t]*$/gm, '');
+
+  // Markdown table cell pipes -> natural pause
+  text = text.replace(/^[ \t]*\|(.+)\|[ \t]*$/gm, (_, row: string) =>
+    row
+      .split('|')
+      .map((cell) => cell.trim())
+      .filter(Boolean)
+      .join('，')
+  );
+
+  // Headings: ### Title ### -> Title
+  text = text.replace(/^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, '$1');
+
+  // Blockquotes: > quote (including nested >>)
+  text = text.replace(/^[ \t]*(?:>[ \t]?)+/gm, '');
+
+  // Task list checkboxes: - [x] item / - [ ] item
+  text = text.replace(/^[ \t]*[-*+•][ \t]+\[[ xX]\][ \t]+/gm, '');
+
+  // Unordered list bullets: - item / * item / + item
+  text = text.replace(/^[ \t]*[-*+•][ \t]+/gm, '');
+
+  // Inline code: `code` -> code
+  text = text.replace(/`+([^`\n]+?)`+/g, '$1');
+
+  // Bold / Italic / Strikethrough
+  text = text.replace(/(\*\*\*|___)(?=\S)(.+?)(?<=\S)\1/g, '$2');
+  text = text.replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2');
+  text = text.replace(/(?<!\*)\*(?=\S)([^*\n]+?)(?<=\S)\*(?!\*)/g, '$1');
+  text = text.replace(/(?<!\w)_(?=\S)([^_\n]+?)(?<=\S)_(?!\w)/g, '$1');
+  text = text.replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1');
+
+  // HTML line breaks & tags
+  text = text.replace(/<br\s*\/?>/gi, '\n');
+  text = text.replace(/<\/?[a-zA-Z][^>]*>/g, '');
+
+  // Unescape markdown punctuation escapes (\*, \#, \_, etc.)
+  text = text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, '$1');
+
+  // Collapse excess whitespace while keeping sentence breaks
+  text = text
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+
+  return text;
+}
+
 class TtsService {
   private audioEl: HTMLAudioElement | null = null;
   private audioUrl: string | null = null;
@@ -71,7 +148,7 @@ class TtsService {
     callbacks?: { onStart?: () => void; onEnd?: () => void; onError?: (msg: string) => void }
   ): Promise<void> {
     this.stop();
-    const clean = text.trim();
+    const clean = stripMarkdownForSpeech(text);
     if (!clean) return;
 
     const provider = settings.ttsProvider || 'neural';

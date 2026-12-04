@@ -92,6 +92,9 @@ export default function App() {
   const saveTimerRef = useRef<number | null>(null);
   const ttsLoopTimerRef = useRef<number | null>(null);
   const ttsActiveRef = useRef<boolean>(false);
+  const activeJumpItemRef = useRef<HTMLDivElement | null>(null);
+  const latestStateRef = useRef<AppState>(state);
+  latestStateRef.current = state;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -163,6 +166,33 @@ export default function App() {
       }
     }, 300);
   }, [state, hydrated]);
+
+  // Flush latest position immediately before window closes
+  useEffect(() => {
+    if (!hydrated) return;
+    const flushSave = () => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (window.electronAPI) {
+        window.electronAPI.saveData(latestStateRef.current as unknown as Record<string, unknown>);
+      } else {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(latestStateRef.current));
+      }
+    };
+    window.addEventListener('beforeunload', flushSave);
+    return () => window.removeEventListener('beforeunload', flushSave);
+  }, [hydrated]);
+
+  // Auto-scroll jump popover list to the current unit when opened
+  useEffect(() => {
+    if (!showJumpPopover || jumpSearch.trim()) return;
+    const raf = window.requestAnimationFrame(() => {
+      activeJumpItemRef.current?.scrollIntoView({ block: 'center', behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [showJumpPopover, unitFilter, jumpSearch]);
 
   // Expand window nicely when Manager Center or Settings opens
   useEffect(() => {
@@ -995,6 +1025,24 @@ export default function App() {
     custom: '自定义',
   };
 
+  const effectiveScope: ReciteScope =
+    state.activeMode === 'sentence' ? 'sentence' : state.activeScope;
+
+  const handleChangeScope = useCallback(
+    (nextScope: ReciteScope) => {
+      setState((prev) => ({
+        ...prev,
+        activeScope: nextScope,
+        activeSentenceIndex: 0,
+        activeMode:
+          nextScope !== 'sentence' && prev.activeMode === 'sentence'
+            ? 'original'
+            : prev.activeMode,
+      }));
+    },
+    []
+  );
+
   return (
     <div className="window-stage">
       <div
@@ -1234,8 +1282,16 @@ export default function App() {
                 ? `${Math.max(1, filteredUnitIndices.indexOf(safeUnitIndex) + 1)} / ${filteredUnitIndices.length}`
                 : `${safeUnitIndex + 1} / ${activeDoc.units.length}`}
             </span>
-            <span className="pager-dot">·</span>
-            <span>{scopeLabelMap[state.activeScope]}</span>
+          </button>
+          <button
+            type="button"
+            className={`pager-pill ${effectiveScope === 'sentence' ? 'active' : ''}`}
+            onClick={() =>
+              handleChangeScope(effectiveScope === 'sentence' ? 'paragraph' : 'sentence')
+            }
+            title="点击一键切换 整段 / 整句"
+          >
+            <span>{scopeLabelMap[effectiveScope]}</span>
           </button>
           <button className="icon-btn-sm" onClick={handleNext} title="下一条">
             <ChevronRight size={15} />
@@ -1557,6 +1613,7 @@ export default function App() {
                   return matched.map(({ u, idx }) => (
                     <div
                       key={u.id}
+                      ref={idx === safeUnitIndex ? activeJumpItemRef : undefined}
                       className={`jump-unit-item ${idx === safeUnitIndex ? 'active' : ''}`}
                       onClick={() => {
                         setState((prev) => ({
@@ -1576,6 +1633,12 @@ export default function App() {
                           {u.text.replace(/^\s*[-*•]\s+/gm, '').replace(/[*`]/g, '').slice(0, 28)}
                         </span>
                       </div>
+                      {u.mastery !== 'unlearned' && (
+                        <span
+                          className={`jump-mastery-dot ${u.mastery}`}
+                          title={u.mastery === 'mastered' ? '已掌握' : '不熟悉'}
+                        />
+                      )}
                       <button
                         type="button"
                         className={`star-btn ${u.starred ? 'starred' : ''}`}

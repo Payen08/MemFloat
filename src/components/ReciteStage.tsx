@@ -23,7 +23,7 @@ import {
   ReciteScope,
 } from '../types';
 import { computeReciteDiff } from '../services/diffEngine';
-import { generateInlineAiInsight } from '../services/aiService';
+import { canUseRemoteAi, generateInlineAiInsight } from '../services/aiService';
 
 function renderFormattedText(raw: string): React.ReactNode {
   const cleaned = raw.replace(/^\s*[-*•]\s+/gm, '').replace(/`/g, '');
@@ -189,7 +189,11 @@ export const ReciteStage: React.FC<ReciteStageProps> = ({
     setActiveAiTab(kind);
 
     const cached = kind === 'expand' ? unit.knowledgeExpand : unit.mnemonic;
-    if (cached && !forceRefresh) return;
+    const isStaleOfflineCache =
+      typeof cached === 'string' &&
+      (cached.startsWith('【本地提示】') || cached.includes('AI 暂不可用')) &&
+      canUseRemoteAi(settings);
+    if (cached && !forceRefresh && !isStaleOfflineCache) return;
 
     setAiLoading(true);
     try {
@@ -645,7 +649,9 @@ export const ReciteStage: React.FC<ReciteStageProps> = ({
         <div className="stage-header">
           <span className="stage-heading">{cleanHeading(unit.heading)}</span>
           <span className="stage-meta">
-            第 {unitIndex + 1}/{document.units.length} 段 · {unit.text.length} 字
+            {scope === 'sentence'
+              ? `第 ${unitIndex + 1}/${document.units.length} 段 · 第 ${sentenceIndex + 1}/${Math.max(1, unit.sentences.length)} 句`
+              : `第 ${unitIndex + 1}/${document.units.length} 段 · ${targetText.length} 字`}
           </span>
         </div>
         <div className={`recite-text pre-wrap ${isTypingMasked ? 'masked-stars' : ''}`} style={{ fontSize }}>

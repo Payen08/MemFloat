@@ -16,6 +16,7 @@ import {
   MaterialUnit,
 } from '../types';
 import {
+  canUseRemoteAi,
   evaluateRecitation,
   generateTutorQuestion,
   getProgressiveHint,
@@ -107,7 +108,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
   };
 
   const currentHint = hintLevel > 0 ? getProgressiveHint(unit, hintLevel) : null;
-  const isOffline = settings.offlineMode || !settings.apiKey.trim();
+  const isOffline = !canUseRemoteAi(settings);
 
   return (
     <div className="ai-tutor-container">

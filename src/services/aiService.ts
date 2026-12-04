@@ -12,8 +12,41 @@ interface ChatMessage {
   content: string;
 }
 
-function canUseRemoteAi(settings: AppSettings): boolean {
-  return !settings.offlineMode && Boolean(settings.apiKey.trim()) && Boolean(settings.apiBaseUrl.trim());
+export function isLocalAiEndpoint(apiBaseUrl: string): boolean {
+  const raw = apiBaseUrl.trim();
+  if (!raw) return false;
+  try {
+    const normalized = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+    const { hostname } = new URL(normalized);
+    const host = hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.local')
+    ) {
+      return true;
+    }
+    if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) || /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) {
+      return true;
+    }
+    const m172 = host.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+    if (m172) {
+      const second = Number(m172[1]);
+      if (second >= 16 && second <= 31) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function canUseRemoteAi(settings: AppSettings): boolean {
+  const baseUrl = settings.apiBaseUrl.trim();
+  if (settings.offlineMode || !baseUrl) return false;
+  return Boolean(settings.apiKey.trim()) || isLocalAiEndpoint(baseUrl);
 }
 
 async function callChatCompletion(
@@ -26,17 +59,27 @@ async function callChatCompletion(
     ? baseUrl
     : `${baseUrl}/chat/completions`;
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const apiKey = settings.apiKey.trim();
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  const payload: Record<string, unknown> = {
+    model: settings.model || 'gpt-4o-mini',
+    messages,
+    temperature,
+  };
+  if (isLocalAiEndpoint(baseUrl)) {
+    payload.reasoning_effort = 'none';
+  }
+
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${settings.apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: settings.model || 'gpt-4o-mini',
-      messages,
-      temperature,
-    }),
+    headers,
+    body: JSON.stringify(payload),
   });
 
   if (!response.ok) {
@@ -55,7 +98,11 @@ async function callChatCompletion(
 }
 
 export async function testAiConnection(settings: AppSettings): Promise<{ ok: boolean; message: string }> {
-  if (!settings.apiKey.trim()) {
+  const baseUrl = settings.apiBaseUrl.trim();
+  if (!baseUrl) {
+    return { ok: false, message: '请先填写 API 地址 (Base URL)' };
+  }
+  if (!settings.apiKey.trim() && !isLocalAiEndpoint(baseUrl)) {
     return { ok: false, message: '请先填写 API Key' };
   }
   try {

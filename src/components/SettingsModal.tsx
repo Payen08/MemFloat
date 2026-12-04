@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Cpu, Sliders, Keyboard, HardDrive, CheckCircle2, AlertCircle, Volume2 } from 'lucide-react';
 import { AppSettings } from '../types';
-import { testAiConnection } from '../services/aiService';
+import { isLocalAiEndpoint, testAiConnection } from '../services/aiService';
 import { NEURAL_VOICE_PRESETS, ttsService, VoiceOption } from '../services/ttsService';
 
 interface SettingsModalProps {
@@ -29,6 +29,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
 }) => {
   const [draft, setDraft] = useState<AppSettings>({ ...settings });
+  const isLocalEndpoint = isLocalAiEndpoint(draft.apiBaseUrl);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [voices, setVoices] = useState<VoiceOption[]>(() => ttsService.getSystemVoices());
@@ -83,7 +84,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   key={p.name}
                   className="btn-ghost-sm"
-                  onClick={() => setDraft({ ...draft, apiBaseUrl: p.url, model: p.model })}
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      apiBaseUrl: p.url,
+                      model: p.model,
+                      offlineMode: false,
+                    })
+                  }
                 >
                   {p.name}
                 </button>
@@ -102,13 +110,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="form-row-2">
               <div className="settings-field">
-                <label>API Key（仅保存在本地）</label>
+                <label>{isLocalEndpoint ? 'API Key（本地模型可留空）' : 'API Key（仅保存在本地）'}</label>
                 <input
                   type="password"
                   className="text-input"
                   value={draft.apiKey}
                   onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-                  placeholder="sk-..."
+                  placeholder={isLocalEndpoint ? '本地服务无需填写（可选）' : 'sk-...'}
                 />
               </div>
               <div className="settings-field">
@@ -124,8 +132,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="toggle-row" onClick={() => setDraft({ ...draft, offlineMode: !draft.offlineMode })}>
               <div className="toggle-row-text">
-                <span className="toggle-row-title">纯离线模式</span>
-                <span className="toggle-row-desc">不请求外部 AI，使用本地对比与关键词解析引擎</span>
+                <span className="toggle-row-title">禁用 AI 模型（纯规则引擎）</span>
+                <span className="toggle-row-desc">开启后不调用任何 AI（含本地 Ollama），仅使用内置对比与关键词提取</span>
               </div>
               <button
                 type="button"
