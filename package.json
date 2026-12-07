@@ -35,6 +35,9 @@
   "build": {
     "appId": "com.memfloat.desktop",
     "productName": "MemFloat 桌面记忆工具",
+    "directories": {
+      "output": "release"
+    },
     "files": [
       "dist/**/*",
       "dist-electron/**/*",

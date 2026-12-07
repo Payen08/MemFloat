@@ -1,10 +1,65 @@
 import { DiffResult, DiffToken } from '../types';
 
-const PUNCTUATION_REGEX = /[\s*`#_~，。、！？；：“”‘’（）()【】\[\]《》<>.,!?;:'"—\-…·]/g;
+const NON_RECITABLE_REGEX = /[^\p{L}\p{N}]/gu;
+
+/**
+ * 判断字符是否属于需要背诵/核对的正文字符（中英文文字与数字）。
+ * 标点、空格、斜杠 `/`、括号、Markdown 符号等一律视为非正文符号。
+ * 实时映射与核对对比共用同一套规则，避免一边忽略、一边判漏。
+ */
+export function isRecitableChar(ch: string): boolean {
+  return /[\p{L}\p{N}]/u.test(ch);
+}
+
+export function extractRecitableChars(str: string): string[] {
+  return Array.from(str).filter(isRecitableChar);
+}
 
 function normalizeForCompare(str: string, ignorePunctuation: boolean): string {
   if (!ignorePunctuation) return str.replace(/\s+/g, '');
-  return str.replace(PUNCTUATION_REGEX, '').toLowerCase();
+  return str.replace(NON_RECITABLE_REGEX, '').toLowerCase();
+}
+
+function stripMarkdownForDisplay(raw: string): string {
+  return raw.replace(/^\s*[-*•]\s+/gm, '').replace(/`/g, '').replace(/\*\*/g, '');
+}
+
+interface IndexedChar {
+  cmp: string;
+  orig: string;
+  gapBefore: string;
+}
+
+function buildIndexedChars(
+  raw: string,
+  ignorePunctuation: boolean
+): { chars: IndexedChar[]; trailingGap: string } {
+  const chars: IndexedChar[] = [];
+  let pendingGap = '';
+
+  for (const ch of Array.from(raw)) {
+    const keep = ignorePunctuation ? isRecitableChar(ch) : !/\s/.test(ch);
+    if (keep) {
+      chars.push({
+        cmp: ignorePunctuation ? ch.toLowerCase() : ch,
+        orig: ch,
+        gapBefore: pendingGap,
+      });
+      pendingGap = '';
+    } else {
+      pendingGap += ch;
+    }
+  }
+  return { chars, trailingGap: pendingGap };
+}
+
+function joinIndexedSpan(chars: IndexedChar[], indices: number[]): string {
+  let out = '';
+  for (let k = 0; k < indices.length; k++) {
+    const item = chars[indices[k]];
+    out += k === 0 ? item.orig : item.gapBefore + item.orig;
+  }
+  return out;
 }
 
 /**
@@ -85,16 +140,23 @@ export function computeReciteDiff(
     ? alignParallelLists(expectedRaw, actualRaw)
     : expectedRaw;
 
-  const exp = normalizeForCompare(alignedExpected, ignorePunctuation);
-  const act = normalizeForCompare(actualRaw, ignorePunctuation);
+  const displayExpected = ignorePunctuation
+    ? stripMarkdownForDisplay(alignedExpected)
+    : alignedExpected;
+
+  const expIndexed = buildIndexedChars(displayExpected, ignorePunctuation);
+  const actIndexed = buildIndexedChars(actualRaw, ignorePunctuation);
+  const exp = expIndexed.chars;
+  const act = actIndexed.chars;
 
   const m = exp.length;
   const n = act.length;
 
   if (m === 0) {
+    const extraText = act.length > 0 ? joinIndexedSpan(act, act.map((_, k) => k)) : '';
     return {
-      tokens: act ? [{ type: 'extra', text: act }] : [],
-      accuracy: act ? 0 : 100,
+      tokens: extraText ? [{ type: 'extra', text: extraText }] : [],
+      accuracy: extraText ? 0 : 100,
       missingCount: 0,
       extraCount: n,
       wrongCount: 0,
@@ -106,7 +168,7 @@ export function computeReciteDiff(
   const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
   for (let i = m - 1; i >= 0; i--) {
     for (let j = n - 1; j >= 0; j--) {
-      if (exp[i] === act[j]) {
+      if (exp[i].cmp === act[j].cmp) {
         dp[i][j] = dp[i + 1][j + 1] + 1;
       } else {
         dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
@@ -115,27 +177,48 @@ export function computeReciteDiff(
   }
 
   // Backtrack to raw operations
-  const rawOps: Array<{ op: 'equal' | 'missing' | 'extra'; char: string }> = [];
+  const rawOps: Array<
+    | { op: 'equal'; expIdx: number; char: string }
+    | { op: 'missing'; expIdx: number; char: string }
+    | { op: 'extra'; actIdx: number; char: string }
+  > = [];
   let i = 0;
   let j = 0;
   while (i < m && j < n) {
-    if (exp[i] === act[j]) {
-      rawOps.push({ op: 'equal', char: exp[i] });
+    if (exp[i].cmp === act[j].cmp) {
+      rawOps.push({ op: 'equal', expIdx: i, char: exp[i].cmp });
       i++;
       j++;
     } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      rawOps.push({ op: 'missing', char: exp[i] });
+      rawOps.push({ op: 'missing', expIdx: i, char: exp[i].cmp });
       i++;
     } else {
-      rawOps.push({ op: 'extra', char: act[j] });
+      rawOps.push({ op: 'extra', actIdx: j, char: act[j].cmp });
       j++;
     }
   }
-  while (i < m) rawOps.push({ op: 'missing', char: exp[i++] });
-  while (j < n) rawOps.push({ op: 'extra', char: act[j++] });
+  while (i < m) {
+    rawOps.push({ op: 'missing', expIdx: i, char: exp[i].cmp });
+    i++;
+  }
+  while (j < n) {
+    rawOps.push({ op: 'extra', actIdx: j, char: act[j].cmp });
+    j++;
+  }
 
-  // Merge consecutive ops and pair adjacent missing+extra into "wrong"
+  // Merge consecutive ops and pair adjacent missing+extra into "wrong",
+  // restoring original spacing, punctuation, and casing for readability.
   const tokens: DiffToken[] = [];
+  const pushEqual = (text: string) => {
+    if (!text) return;
+    const prev = tokens[tokens.length - 1];
+    if (prev && prev.type === 'equal') {
+      prev.text += text;
+    } else {
+      tokens.push({ type: 'equal', text });
+    }
+  };
+
   let idx = 0;
   let equalCount = 0;
   let missingCount = 0;
@@ -151,52 +234,69 @@ export function computeReciteDiff(
     if (current.op === 'equal') {
       let buf = '';
       while (idx < rawOps.length && rawOps[idx].op === 'equal') {
-        buf += rawOps[idx].char;
+        const op = rawOps[idx] as { op: 'equal'; expIdx: number; char: string };
+        buf += exp[op.expIdx].gapBefore + exp[op.expIdx].orig;
         equalCount++;
         idx++;
       }
-      tokens.push({ type: 'equal', text: buf });
+      pushEqual(buf);
     } else {
-      let missBuf = '';
-      let extraBuf = '';
+      const missIndices: number[] = [];
+      const extraIndices: number[] = [];
       while (idx < rawOps.length && rawOps[idx].op !== 'equal') {
-        if (rawOps[idx].op === 'missing') {
-          missBuf += rawOps[idx].char;
-          missingFreq.set(rawOps[idx].char, (missingFreq.get(rawOps[idx].char) || 0) + 1);
-        } else {
-          extraBuf += rawOps[idx].char;
-          extraFreq.set(rawOps[idx].char, (extraFreq.get(rawOps[idx].char) || 0) + 1);
+        const op = rawOps[idx];
+        if (op.op === 'missing') {
+          missIndices.push(op.expIdx);
+          missingFreq.set(op.char, (missingFreq.get(op.char) || 0) + 1);
+        } else if (op.op === 'extra') {
+          extraIndices.push(op.actIdx);
+          extraFreq.set(op.char, (extraFreq.get(op.char) || 0) + 1);
         }
         idx++;
       }
 
-      if (missBuf && extraBuf) {
-        const pairLen = Math.min(missBuf.length, extraBuf.length);
+      if (missIndices.length > 0 && extraIndices.length > 0) {
+        pushEqual(exp[missIndices[0]].gapBefore);
+        const pairLen = Math.min(missIndices.length, extraIndices.length);
         tokens.push({
           type: 'wrong',
-          text: extraBuf.slice(0, pairLen),
-          expected: missBuf.slice(0, pairLen),
+          text: joinIndexedSpan(act, extraIndices.slice(0, pairLen)),
+          expected: joinIndexedSpan(exp, missIndices.slice(0, pairLen)),
         });
         wrongCount += pairLen;
-        if (missBuf.length > pairLen) {
-          const rem = missBuf.slice(pairLen);
-          tokens.push({ type: 'missing', text: rem });
-          missingCount += rem.length;
+        if (missIndices.length > pairLen) {
+          pushEqual(exp[missIndices[pairLen]].gapBefore);
+          tokens.push({
+            type: 'missing',
+            text: joinIndexedSpan(exp, missIndices.slice(pairLen)),
+          });
+          missingCount += missIndices.length - pairLen;
         }
-        if (extraBuf.length > pairLen) {
-          const rem = extraBuf.slice(pairLen);
-          tokens.push({ type: 'extra', text: rem });
-          extraCount += rem.length;
+        if (extraIndices.length > pairLen) {
+          tokens.push({
+            type: 'extra',
+            text: joinIndexedSpan(act, extraIndices.slice(pairLen)),
+          });
+          extraCount += extraIndices.length - pairLen;
         }
-      } else if (missBuf) {
-        tokens.push({ type: 'missing', text: missBuf });
-        missingCount += missBuf.length;
-      } else if (extraBuf) {
-        tokens.push({ type: 'extra', text: extraBuf });
-        extraCount += extraBuf.length;
+      } else if (missIndices.length > 0) {
+        pushEqual(exp[missIndices[0]].gapBefore);
+        tokens.push({
+          type: 'missing',
+          text: joinIndexedSpan(exp, missIndices),
+        });
+        missingCount += missIndices.length;
+      } else if (extraIndices.length > 0) {
+        tokens.push({
+          type: 'extra',
+          text: joinIndexedSpan(act, extraIndices),
+        });
+        extraCount += extraIndices.length;
       }
     }
   }
+
+  pushEqual(expIndexed.trailingGap);
 
   // Count transposed characters (appeared in both missing & extra -> word-order swap, not true omission)
   let transposedCount = 0;

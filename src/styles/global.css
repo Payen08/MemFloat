@@ -1130,7 +1130,8 @@ body,
 
 .diff-tokens {
   line-height: 1.85;
-  word-break: break-all;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .tok-equal { color: var(--green); }
 .tok-missing {

@@ -22,8 +22,16 @@ import {
   ReciteMode,
   ReciteScope,
 } from '../types';
-import { computeReciteDiff } from '../services/diffEngine';
-import { canUseRemoteAi, generateInlineAiInsight } from '../services/aiService';
+import {
+  computeReciteDiff,
+  extractRecitableChars,
+  isRecitableChar,
+} from '../services/diffEngine';
+import {
+  canUseRemoteAi,
+  generateInlineAiInsight,
+  isLocalPlaceholderText,
+} from '../services/aiService';
 
 function renderFormattedText(raw: string): React.ReactNode {
   const cleaned = raw.replace(/^\s*[-*•]\s+/gm, '').replace(/`/g, '');
@@ -46,18 +54,15 @@ function renderMappedTypingText(
   maskStyle: 'chars' | 'stars'
 ): React.ReactNode {
   const cleaned = raw.replace(/^\s*[-*•]\s+/gm, '').replace(/`/g, '').replace(/\*\*/g, '');
-  const typedChars = Array.from(
-    typingInput.replace(/[\s*`#_~，。、！？；：“”‘’（）()【】\[\]《》<>.,!?;:'"—\-…·]/g, '')
-  );
+  const typedChars = extractRecitableChars(typingInput);
 
   let typedCursor = 0;
   const nodes: React.ReactNode[] = [];
 
   Array.from(cleaned).forEach((ch, idx) => {
     const isCjk = /[\u4e00-\u9fa5]/.test(ch);
-    const isAlnum = /[A-Za-z0-9]/.test(ch);
 
-    if (isCjk || isAlnum) {
+    if (isRecitableChar(ch)) {
       if (typedCursor < typedChars.length) {
         const userCh = typedChars[typedCursor++];
         if (maskStyle === 'stars') {
@@ -189,10 +194,12 @@ export const ReciteStage: React.FC<ReciteStageProps> = ({
     setActiveAiTab(kind);
 
     const cached = kind === 'expand' ? unit.knowledgeExpand : unit.mnemonic;
-    const isStaleOfflineCache =
+    const isOldBrokenMnemonic =
       typeof cached === 'string' &&
-      (cached.startsWith('【本地提示】') || cached.includes('AI 暂不可用')) &&
-      canUseRemoteAi(settings);
+      (cached.startsWith('关键词串联：') || cached.startsWith('句首定位词：'));
+    const isStaleOfflineCache =
+      isOldBrokenMnemonic ||
+      (isLocalPlaceholderText(cached) && canUseRemoteAi(settings));
     if (cached && !forceRefresh && !isStaleOfflineCache) return;
 
     setAiLoading(true);

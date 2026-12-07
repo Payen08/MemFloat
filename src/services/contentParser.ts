@@ -71,19 +71,35 @@ export function buildLocalOutline(heading: string, sentences: string[]): string 
 }
 
 /**
- * Generate a simple local mnemonic (first-character acronym / anchor cues).
+ * Generate a simple local mnemonic (readable keyword chain / sentence anchors).
  */
 export function buildLocalMnemonic(sentences: string[], keywords: string[]): string {
   if (keywords.length >= 2) {
-    const heads = keywords.map((k) => k.slice(0, 2)).join(' → ');
-    return `关键词串联：${heads}`;
+    const cues = keywords
+      .map((k) => {
+        const trimmed = k.trim();
+        if (!trimmed) return '';
+        // Never chop English words into 2-letter fragments
+        if (/^[A-Za-z0-9'-]+$/.test(trimmed)) return trimmed;
+        return trimmed.length <= 4 ? trimmed : trimmed.slice(0, 2);
+      })
+      .filter(Boolean);
+    if (cues.length >= 2) {
+      return `【本地提示】关键词串联：${cues.join(' → ')}`;
+    }
   }
   const heads = sentences
     .slice(0, 5)
-    .map((s) => s.replace(/^[\d.、\s]+/, '').slice(0, 2))
+    .map((s) => {
+      const clean = s.replace(/^[\d.、\s]+/, '').trim();
+      if (/^[A-Za-z]/.test(clean)) {
+        return clean.split(/\s+/).slice(0, 2).join(' ');
+      }
+      return clean.slice(0, 4);
+    })
     .filter(Boolean)
     .join(' · ');
-  return heads ? `句首定位词：${heads}` : '先理解逻辑主干，再逐句复述。';
+  return heads ? `【本地提示】句首定位：${heads}` : '【本地提示】先理解逻辑主干，再逐句复述。';
 }
 
 /**

@@ -49,6 +49,17 @@ export function canUseRemoteAi(settings: AppSettings): boolean {
   return Boolean(settings.apiKey.trim()) || isLocalAiEndpoint(baseUrl);
 }
 
+export function isLocalPlaceholderText(text?: string): boolean {
+  if (!text) return false;
+  return (
+    text.startsWith('【本地提示】') ||
+    text.startsWith('关键词串联：') ||
+    text.startsWith('句首定位词：') ||
+    text.includes('AI 暂不可用') ||
+    text === '先理解逻辑主干，再逐句复述。'
+  );
+}
+
 async function callChatCompletion(
   settings: AppSettings,
   messages: ChatMessage[],
@@ -221,7 +232,10 @@ export async function generateInlineAiInsight(
       };
     }
     return {
-      text: unit.mnemonic || buildLocalMnemonic(unit.sentences, kws),
+      text:
+        unit.mnemonic && !isLocalPlaceholderText(unit.mnemonic)
+          ? unit.mnemonic
+          : buildLocalMnemonic(unit.sentences, kws),
       source: 'offline',
     };
   }
@@ -239,7 +253,9 @@ export async function generateInlineAiInsight(
 
 标题：${unit.heading}
 原文：${cleanText}`,
-    mnemonic: `请为以下背诵内容创作 1 条朗朗上口、高记忆度的记忆口诀或画面联想（50字以内，直接输出口诀本身）：
+    mnemonic: `请为以下背诵内容写 1 条真正好记的记忆提示（60字以内，直接输出内容本身）：
+- 如果是英文句子/作文模板，请拆解出「中文意群骨架 + 核心搭配词」，绝不要把英文单词截断成无意义字母。
+- 如果是中文知识点，请给出朗朗上口的口诀或逻辑锚点。
 
 标题：${unit.heading}
 原文：${cleanText}`,
@@ -266,7 +282,9 @@ export async function generateInlineAiInsight(
           ? `核心词串联：${kws.join(' → ')}（AI 暂不可用，已使用本地提炼）`
           : kind === 'expand'
           ? `围绕「${unit.heading.replace(/`/g, '')}」的核心概念：${kws.join('、')}。`
-          : unit.mnemonic || buildLocalMnemonic(unit.sentences, kws),
+          : unit.mnemonic && !isLocalPlaceholderText(unit.mnemonic)
+          ? unit.mnemonic
+          : buildLocalMnemonic(unit.sentences, kws),
       source: 'offline',
     };
   }
