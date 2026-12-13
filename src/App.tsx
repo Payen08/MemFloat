@@ -80,7 +80,8 @@ export default function App() {
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [showJumpPopover, setShowJumpPopover] = useState(false);
   const [jumpSearch, setJumpSearch] = useState('');
-  const [unitFilter, setUnitFilter] = useState<'all' | 'starred' | 'unlearned' | 'unfamiliar'>('all');
+  const [unitFilter, setUnitFilter] = useState<'all' | 'due' | 'starred' | 'unlearned' | 'unfamiliar'>('all');
+  const [collapsedChapters, setCollapsedChapters] = useState<Record<string, boolean>>({});
   const [showQuickImport, setShowQuickImport] = useState(false);
   const [showManager, setShowManager] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -92,6 +93,7 @@ export default function App() {
   const saveTimerRef = useRef<number | null>(null);
   const ttsLoopTimerRef = useRef<number | null>(null);
   const ttsActiveRef = useRef<boolean>(false);
+  const ttsAutoContinueRef = useRef<boolean>(false);
   const activeJumpItemRef = useRef<HTMLDivElement | null>(null);
   const latestStateRef = useRef<AppState>(state);
   latestStateRef.current = state;
@@ -245,17 +247,30 @@ export default function App() {
   const sentences = activeUnit.sentences.length > 0 ? activeUnit.sentences : [activeUnit.text];
   const safeSentenceIndex = Math.min(state.activeSentenceIndex, Math.max(0, sentences.length - 1));
 
-  // Indices of units matching the active filter queue (全部 / 重点 / 不会背 / 不熟悉)
+  const isUnitDue = useCallback((u: MaterialUnit, nowTs: number) => {
+    if (u.nextReviewAt && u.nextReviewAt <= nowTs) return true;
+    if (u.errorCount >= 2 && u.mastery !== 'mastered') return true;
+    return false;
+  }, []);
+
+  // Indices of units matching the active filter queue (全部 / 待复习 / 重点 / 不会背 / 不熟悉)
   const filteredUnitIndices = useMemo(() => {
+    const nowTs = Date.now();
     const indices: number[] = [];
     activeDoc.units.forEach((u, idx) => {
       if (unitFilter === 'all') indices.push(idx);
+      else if (unitFilter === 'due' && isUnitDue(u, nowTs)) indices.push(idx);
       else if (unitFilter === 'starred' && u.starred) indices.push(idx);
       else if (unitFilter === 'unlearned' && u.mastery === 'unlearned') indices.push(idx);
       else if (unitFilter === 'unfamiliar' && u.mastery === 'unfamiliar') indices.push(idx);
     });
     return indices.length > 0 ? indices : activeDoc.units.map((_, idx) => idx);
-  }, [activeDoc.units, unitFilter]);
+  }, [activeDoc.units, unitFilter, isUnitDue]);
+
+  const dueCount = useMemo(() => {
+    const nowTs = Date.now();
+    return activeDoc.units.filter((u) => isUnitDue(u, nowTs)).length;
+  }, [activeDoc.units, isUnitDue]);
 
   const starredCount = useMemo(
     () => activeDoc.units.filter((u) => u.starred).length,
@@ -266,6 +281,7 @@ export default function App() {
   useEffect(() => {
     setUnitFilter('all');
     setJumpSearch('');
+    setCollapsedChapters({});
   }, [activeDoc.id]);
 
   // Navigation (prev / next) — respects active filter queue!
@@ -381,6 +397,7 @@ export default function App() {
 
   const stopSpeaking = useCallback(() => {
     ttsActiveRef.current = false;
+    ttsAutoContinueRef.current = false;
     if (ttsLoopTimerRef.current) {
       window.clearTimeout(ttsLoopTimerRef.current);
       ttsLoopTimerRef.current = null;
@@ -390,37 +407,80 @@ export default function App() {
   }, []);
 
   const startSpeakingOnce = useCallback(
-    (textToSpeak: string) => {
+    (textToSpeak: string, headingToSpeak?: string) => {
       ttsActiveRef.current = true;
-      ttsService.speak(textToSpeak, state.settings, {
-        onStart: () => setIsSpeaking(true),
-        onEnd: () => {
-          if (!ttsActiveRef.current) {
+      const pauseSeconds = Math.max(0, state.settings.ttsRecallPauseSeconds || 0);
+      const cleanHeading = (headingToSpeak || '')
+        .replace(/[`*_#]/g, '')
+        .replace(/[★☆]+/g, '')
+        .trim();
+      const shouldRecallPause =
+        pauseSeconds > 0 &&
+        Boolean(cleanHeading) &&
+        cleanHeading !== textToSpeak.trim() &&
+        state.activeMode !== 'sentence' &&
+        state.activeScope !== 'sentence';
+
+      const speakBody = () => {
+        if (!ttsActiveRef.current) return;
+        ttsService.speak(textToSpeak, state.settings, {
+          onStart: () => setIsSpeaking(true),
+          onEnd: () => {
+            if (!ttsActiveRef.current) {
+              setIsSpeaking(false);
+              return;
+            }
+            if (state.settings.ttsLoop) {
+              ttsLoopTimerRef.current = window.setTimeout(() => {
+                if (ttsActiveRef.current) {
+                  startSpeakingOnce(textToSpeak, headingToSpeak);
+                }
+              }, 600);
+            } else if (state.settings.ttsAutoNext) {
+              ttsAutoContinueRef.current = true;
+              handleNext();
+            } else {
+              ttsActiveRef.current = false;
+              setIsSpeaking(false);
+            }
+          },
+          onError: (msg) => {
+            ttsActiveRef.current = false;
+            ttsAutoContinueRef.current = false;
             setIsSpeaking(false);
-            return;
-          }
-          if (state.settings.ttsLoop) {
+            showToast(msg);
+          },
+        });
+      };
+
+      if (shouldRecallPause) {
+        ttsService.speak(cleanHeading, state.settings, {
+          onStart: () => setIsSpeaking(true),
+          onEnd: () => {
+            if (!ttsActiveRef.current) {
+              setIsSpeaking(false);
+              return;
+            }
+            setIsSpeaking(true);
+            showToast(`回忆思考 ${pauseSeconds} 秒后播报正文...`);
             ttsLoopTimerRef.current = window.setTimeout(() => {
               if (ttsActiveRef.current) {
-                startSpeakingOnce(textToSpeak);
+                speakBody();
               }
-            }, 600);
-          } else {
+            }, pauseSeconds * 1000);
+          },
+          onError: (msg) => {
             ttsActiveRef.current = false;
+            ttsAutoContinueRef.current = false;
             setIsSpeaking(false);
-            if (state.settings.ttsAutoNext) {
-              handleNext();
-            }
-          }
-        },
-        onError: (msg) => {
-          ttsActiveRef.current = false;
-          setIsSpeaking(false);
-          showToast(msg);
-        },
-      });
+            showToast(msg);
+          },
+        });
+      } else {
+        speakBody();
+      }
     },
-    [state.settings, handleNext, showToast]
+    [state.settings, state.activeMode, state.activeScope, handleNext, showToast]
   );
 
   const handleToggleSpeak = useCallback(() => {
@@ -428,15 +488,25 @@ export default function App() {
       stopSpeaking();
       return;
     }
-    startSpeakingOnce(currentSpeakText);
-  }, [isSpeaking, stopSpeaking, startSpeakingOnce, currentSpeakText]);
+    startSpeakingOnce(currentSpeakText, activeUnit.heading);
+  }, [isSpeaking, stopSpeaking, startSpeakingOnce, currentSpeakText, activeUnit.heading]);
 
-  // Stop loop cleanly when switching paragraph/sentence
+  // Stop loop cleanly when switching paragraph/sentence (or auto-continue when ttsAutoNext triggered)
   useEffect(() => {
+    if (ttsAutoContinueRef.current) {
+      ttsAutoContinueRef.current = false;
+      if (ttsLoopTimerRef.current) {
+        window.clearTimeout(ttsLoopTimerRef.current);
+      }
+      ttsLoopTimerRef.current = window.setTimeout(() => {
+        startSpeakingOnce(currentSpeakText, activeUnit.heading);
+      }, 450);
+      return;
+    }
     if (ttsActiveRef.current) {
       stopSpeaking();
     }
-  }, [activeDoc.id, safeUnitIndex, safeSentenceIndex, stopSpeaking]);
+  }, [activeDoc.id, safeUnitIndex, safeSentenceIndex, stopSpeaking, startSpeakingOnce, currentSpeakText, activeUnit.heading]);
 
   // Watch linked source files for automatic live sync
   useEffect(() => {
@@ -554,6 +624,27 @@ export default function App() {
     [activeDoc.id]
   );
 
+  // Batch star/unstar a chapter's units
+  const handleBatchStarUnits = useCallback(
+    (unitIds: string[], starred: boolean) => {
+      const idSet = new Set(unitIds);
+      setState((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) =>
+          d.id === activeDoc.id
+            ? {
+                ...d,
+                units: d.units.map((u) => (idSet.has(u.id) ? { ...u, starred } : u)),
+                updatedAt: Date.now(),
+              }
+            : d
+        ),
+      }));
+      showToast(starred ? `已将本组 ${unitIds.length} 段加入 ★ 重点` : `已取消本组重点标记`);
+    },
+    [activeDoc.id, showToast]
+  );
+
   // Set mastery level & schedule adaptive review (per-sentence when in sentence mode/scope)
   const isSentenceLevel = state.activeMode === 'sentence' || state.activeScope === 'sentence';
   const currentDisplayedMastery: MasteryLevel | undefined = isSentenceLevel
@@ -653,33 +744,77 @@ export default function App() {
     [state.documents, showToast]
   );
 
-  // Direct Cmd/Ctrl+V paste anywhere on floating window to recite immediately
+  // In-window keyboard shortcuts (non-intrusive, skips when typing in inputs)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
-      if (e.key === '=' || e.key === '+') {
+      if (showManager || showSettings || showQuickImport) return;
+      const target = e.target as HTMLElement | null;
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable)
+      );
+
+      if (e.metaKey || e.ctrlKey) {
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              fontSize: Math.min(28, prev.settings.fontSize + 1),
+            },
+          }));
+        } else if (e.key === '-') {
+          e.preventDefault();
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              fontSize: Math.max(12, prev.settings.fontSize - 1),
+            },
+          }));
+        } else if (!isEditing && e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handlePrev();
+        } else if (!isEditing && e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleNext();
+        } else if (!isEditing && e.key.toLowerCase() === 'l') {
+          e.preventDefault();
+          handleToggleSpeak();
+        }
+        return;
+      }
+
+      if (isEditing || e.altKey || showJumpPopover) return;
+      if (e.code === 'Space') {
         e.preventDefault();
-        setState((prev) => ({
-          ...prev,
-          settings: {
-            ...prev.settings,
-            fontSize: Math.min(28, prev.settings.fontSize + 1),
-          },
-        }));
-      } else if (e.key === '-') {
+        setAnswerRevealSignal((s) => s + 1);
+      } else if (e.key === '1') {
         e.preventDefault();
-        setState((prev) => ({
-          ...prev,
-          settings: {
-            ...prev.settings,
-            fontSize: Math.max(12, prev.settings.fontSize - 1),
-          },
-        }));
+        handleSetMastery('unlearned');
+      } else if (e.key === '2') {
+        e.preventDefault();
+        handleSetMastery('unfamiliar');
+      } else if (e.key === '3') {
+        e.preventDefault();
+        handleSetMastery('mastered');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [
+    showManager,
+    showSettings,
+    showQuickImport,
+    showJumpPopover,
+    handlePrev,
+    handleNext,
+    handleToggleSpeak,
+    handleSetMastery,
+  ]);
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -1257,10 +1392,42 @@ export default function App() {
                 accuracy: diff.accuracy,
                 aiFeedback: `打字复述：错${diff.wrongCount} / 漏${diff.missingCount} / 多${diff.extraCount}`,
               });
-              if (diff.accuracy < 80) {
+              const normalizedInput = userInput.replace(/[\s，。、；：！？,.!?;:（）()【】\[\]"'“”‘’*`]/g, '');
+              const missedList: string[] = [];
+              if (diff.accuracy < 100) {
+                for (const kw of activeUnit.keywords || []) {
+                  const cleanKw = kw.replace(/[\s*`]/g, '').trim();
+                  if (cleanKw.length >= 2 && !normalizedInput.includes(cleanKw)) {
+                    missedList.push(cleanKw);
+                  }
+                }
+                if (missedList.length === 0) {
+                  let run = '';
+                  for (const tok of diff.tokens) {
+                    if (tok.type === 'missing' || tok.type === 'wrong') {
+                      run += tok.expected || tok.text;
+                    } else {
+                      const cleanRun = run.replace(/[\s，。、；：！？,.!?;:（）()【】\[\]*`]/g, '');
+                      if (cleanRun.length >= 2 && cleanRun.length <= 8) {
+                        missedList.push(cleanRun);
+                      }
+                      run = '';
+                    }
+                  }
+                  const tail = run.replace(/[\s，。、；：！？,.!?;:（）()【】\[\]*`]/g, '');
+                  if (tail.length >= 2 && tail.length <= 8) missedList.push(tail);
+                }
+              }
+
+              if (diff.accuracy < 80 || missedList.length > 0) {
+                const nextMissed: Record<string, number> = { ...(activeUnit.missedWords || {}) };
+                for (const w of Array.from(new Set(missedList)).slice(0, 5)) {
+                  nextMissed[w] = (nextMissed[w] || 0) + 1;
+                }
                 handleUpdateActiveUnit({
                   ...activeUnit,
-                  errorCount: (activeUnit.errorCount || 0) + 1,
+                  errorCount: diff.accuracy < 80 ? (activeUnit.errorCount || 0) + 1 : activeUnit.errorCount,
+                  missedWords: nextMissed,
                 });
               }
             }}
@@ -1286,7 +1453,9 @@ export default function App() {
           >
             {unitFilter !== 'all' && (
               <span>
-                {unitFilter === 'starred'
+                {unitFilter === 'due'
+                  ? '待复习'
+                  : unitFilter === 'starred'
                   ? '★重点'
                   : unitFilter === 'unlearned'
                   ? '不会背'
@@ -1546,13 +1715,31 @@ export default function App() {
             </div>
 
             <div className="jump-section">
-              <div className="scope-pills">
+              <div className="scope-pills scope-pills-5">
                 <button
                   type="button"
                   className={`scope-pill-btn ${unitFilter === 'all' ? 'active' : ''}`}
                   onClick={() => setUnitFilter('all')}
                 >
                   全部({activeDoc.units.length})
+                </button>
+                <button
+                  type="button"
+                  className={`scope-pill-btn ${unitFilter === 'due' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (dueCount === 0) {
+                      showToast('今日暂无到期复习段落');
+                      return;
+                    }
+                    setUnitFilter('due');
+                    const nowTs = Date.now();
+                    const first = activeDoc.units.findIndex((u) => isUnitDue(u, nowTs));
+                    if (first !== -1) {
+                      setState((prev) => ({ ...prev, activeUnitIndex: first, activeSentenceIndex: 0 }));
+                    }
+                  }}
+                >
+                  待复习({dueCount})
                 </button>
                 <button
                   type="button"
@@ -1605,12 +1792,14 @@ export default function App() {
             </div>
 
             <div className="jump-section jump-list-section">
-              <div className="jump-label">挑选与跳转（点 ★ 标记重点）</div>
+              <div className="jump-label">挑选与跳转（点 ★ 标记重点 · 章节可折叠）</div>
               <div className="jump-unit-list">
                 {(() => {
+                  const nowTs = Date.now();
                   const matched = activeDoc.units
                     .map((u, idx) => ({ u, idx }))
                     .filter(({ u }) => {
+                      if (unitFilter === 'due' && !isUnitDue(u, nowTs)) return false;
                       if (unitFilter === 'starred' && !u.starred) return false;
                       if (unitFilter === 'unlearned' && u.mastery !== 'unlearned') return false;
                       if (unitFilter === 'unfamiliar' && u.mastery !== 'unfamiliar') return false;
@@ -1626,7 +1815,7 @@ export default function App() {
                     return <div className="jump-empty">暂无匹配段落</div>;
                   }
 
-                  return matched.map(({ u, idx }) => (
+                  const renderItem = ({ u, idx }: { u: MaterialUnit; idx: number }) => (
                     <div
                       key={u.id}
                       ref={idx === safeUnitIndex ? activeJumpItemRef : undefined}
@@ -1667,7 +1856,104 @@ export default function App() {
                         <Star size={13} fill={u.starred ? 'currentColor' : 'none'} />
                       </button>
                     </div>
-                  ));
+                  );
+
+                  // Flat list when searching or small document
+                  if (jumpSearch.trim() || matched.length <= 12) {
+                    return matched.map(renderItem);
+                  }
+
+                  // Group by chapter prefix (e.g., "大标题 · 小标题") or 20-unit chunks for large docs
+                  const groups: Array<{
+                    key: string;
+                    title: string;
+                    items: Array<{ u: MaterialUnit; idx: number }>;
+                  }> = [];
+
+                  const majorPrefixes = matched.map(({ u }) => {
+                    const clean = u.heading.replace(/[`*#]/g, '').trim();
+                    const sepIdx = clean.indexOf(' · ');
+                    if (sepIdx > 0) {
+                      const prefix = clean.slice(0, sepIdx).trim();
+                      if (/^(第[一二三四五六七八九十百0-9]+[章节篇部分套题]|[一二三四五六七八九十]+、)/.test(prefix)) {
+                        return prefix;
+                      }
+                    }
+                    return '';
+                  });
+                  const hasMajorChapters = new Set(majorPrefixes.filter(Boolean)).size >= 2;
+
+                  if (hasMajorChapters) {
+                    const groupMap = new Map<string, Array<{ u: MaterialUnit; idx: number }>>();
+                    matched.forEach((entry, i) => {
+                      const title = majorPrefixes[i] || '其他段落';
+                      const list = groupMap.get(title) || [];
+                      list.push(entry);
+                      groupMap.set(title, list);
+                    });
+                    groupMap.forEach((items, title) => {
+                      groups.push({ key: `ch:${title}`, title, items });
+                    });
+                  } else {
+                    const CHUNK = 20;
+                    for (let i = 0; i < matched.length; i += CHUNK) {
+                      const slice = matched.slice(i, i + CHUNK);
+                      const firstNum = slice[0].idx + 1;
+                      const lastNum = slice[slice.length - 1].idx + 1;
+                      groups.push({
+                        key: `range:${firstNum}-${lastNum}`,
+                        title: `第 ${firstNum}–${lastNum} 段`,
+                        items: slice,
+                      });
+                    }
+                  }
+
+                  return groups.map((g) => {
+                    const containsActive = g.items.some((item) => item.idx === safeUnitIndex);
+                    const isCollapsedGroup =
+                      collapsedChapters[g.key] !== undefined
+                        ? collapsedChapters[g.key]
+                        : !containsActive && groups.length > 3;
+                    const allStarred = g.items.every((item) => item.u.starred);
+                    return (
+                      <div key={g.key} className="jump-chapter-group">
+                        <div
+                          className={`jump-chapter-header ${containsActive ? 'has-active' : ''}`}
+                          onClick={() =>
+                            setCollapsedChapters((prev) => ({
+                              ...prev,
+                              [g.key]: !isCollapsedGroup,
+                            }))
+                          }
+                        >
+                          <span className="jump-chapter-title">
+                            <ChevronRight
+                              size={12}
+                              className={`jump-chapter-caret ${isCollapsedGroup ? '' : 'open'}`}
+                            />
+                            <span>{g.title}</span>
+                            <span className="jump-chapter-count">{g.items.length}</span>
+                          </span>
+                          <button
+                            type="button"
+                            className={`jump-chapter-star ${allStarred ? 'starred' : ''}`}
+                            title={allStarred ? '取消本组重点标记' : '一键将本组全部标记为 ★ 重点'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleBatchStarUnits(
+                                g.items.map((x) => x.u.id),
+                                !allStarred
+                              );
+                            }}
+                          >
+                            <Star size={11} fill={allStarred ? 'currentColor' : 'none'} />
+                            <span>{allStarred ? '已全标' : '全标重点'}</span>
+                          </button>
+                        </div>
+                        {!isCollapsedGroup && g.items.map(renderItem)}
+                      </div>
+                    );
+                  });
                 })()}
               </div>
             </div>

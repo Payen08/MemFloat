@@ -49,6 +49,49 @@ export function canUseRemoteAi(settings: AppSettings): boolean {
   return Boolean(settings.apiKey.trim()) || isLocalAiEndpoint(baseUrl);
 }
 
+/**
+ * Fetch available models from a local Ollama or OpenAI-compatible server.
+ */
+export async function fetchLocalAiModels(apiBaseUrl: string): Promise<string[]> {
+  const raw = apiBaseUrl.trim();
+  if (!raw || !isLocalAiEndpoint(raw)) return [];
+  const normalized = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+  const seen = new Set<string>();
+  const addModel = (name: unknown) => {
+    if (typeof name !== 'string') return;
+    const trimmed = name.trim();
+    if (!trimmed || /^llamacpp:[0-9a-f]{16,}$/i.test(trimmed)) return;
+    seen.add(trimmed);
+  };
+
+  try {
+    const { origin } = new URL(normalized);
+    const res = await fetch(`${origin}/api/tags`, { signal: AbortSignal.timeout(2500) });
+    if (res.ok) {
+      const data = (await res.json()) as { models?: Array<{ name?: string; model?: string }> };
+      data.models?.forEach((m) => addModel(m.name || m.model));
+    }
+  } catch {
+    // Fallback to OpenAI /models endpoint
+  }
+
+  if (seen.size === 0) {
+    try {
+      const base = normalized.replace(/\/+$/, '');
+      const modelsUrl = base.endsWith('/models') ? base : `${base}/models`;
+      const res = await fetch(modelsUrl, { signal: AbortSignal.timeout(2500) });
+      if (res.ok) {
+        const data = (await res.json()) as { data?: Array<{ id?: string }> };
+        data.data?.forEach((m) => addModel(m.id));
+      }
+    } catch {
+      // Ignore unreachable local server
+    }
+  }
+
+  return Array.from(seen);
+}
+
 export function isLocalPlaceholderText(text?: string): boolean {
   if (!text) return false;
   return (

@@ -122,6 +122,30 @@ export const ManagerCenter: React.FC<ManagerCenterProps> = ({
 
   const reviewQueue = useMemo(() => buildAdaptiveReviewQueue(documents), [documents]);
 
+  const topMissedWords = useMemo(() => {
+    const agg = new Map<
+      string,
+      { word: string; count: number; documentId: string; unitIndex: number; heading: string }
+    >();
+    for (const doc of documents) {
+      doc.units.forEach((u, unitIndex) => {
+        if (!u.missedWords) return;
+        for (const [word, cnt] of Object.entries(u.missedWords)) {
+          if (!word || cnt <= 0) continue;
+          const prev = agg.get(word);
+          if (!prev) {
+            agg.set(word, { word, count: cnt, documentId: doc.id, unitIndex, heading: u.heading });
+          } else {
+            prev.count += cnt;
+          }
+        }
+      });
+    }
+    return Array.from(agg.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 14);
+  }, [documents]);
+
   // Analytics metrics
   const analytics = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
@@ -870,6 +894,32 @@ export const ManagerCenter: React.FC<ManagerCenterProps> = ({
                   <p>系统已根据「不会背」「不熟悉」、历史错误次数与艾宾浩斯复习时间自动排序。</p>
                 </div>
               </div>
+
+              {topMissedWords.length > 0 && (
+                <div className="missed-words-card">
+                  <div className="missed-words-head">
+                    <strong>高频易漏词本（默写自动汇总）</strong>
+                    <span className="muted-hint">点击词条直接跳到对应考点强化</span>
+                  </div>
+                  <div className="missed-words-chips">
+                    {topMissedWords.map((item) => (
+                      <button
+                        key={item.word}
+                        type="button"
+                        className="missed-word-chip"
+                        title={`来自「${item.heading}」· 累计漏背 ${item.count} 次`}
+                        onClick={() => {
+                          onSelectToRecite(item.documentId, item.unitIndex, 'typing');
+                          onClose();
+                        }}
+                      >
+                        <span>{item.word}</span>
+                        <span className="missed-word-count">×{item.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {reviewQueue.length === 0 ? (
                 <div className="empty-state">

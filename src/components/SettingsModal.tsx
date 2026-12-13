@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { X, Cpu, Sliders, Keyboard, HardDrive, CheckCircle2, AlertCircle, Volume2 } from 'lucide-react';
+import { X, Cpu, Sliders, Keyboard, HardDrive, CheckCircle2, AlertCircle, Volume2, RefreshCw } from 'lucide-react';
 import { AppSettings } from '../types';
-import { isLocalAiEndpoint, testAiConnection } from '../services/aiService';
+import { fetchLocalAiModels, isLocalAiEndpoint, testAiConnection } from '../services/aiService';
 import { NEURAL_VOICE_PRESETS, ttsService, VoiceOption } from '../services/ttsService';
 
 interface SettingsModalProps {
@@ -32,7 +32,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const isLocalEndpoint = isLocalAiEndpoint(draft.apiBaseUrl);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [localModels, setLocalModels] = useState<string[]>([]);
+  const [loadingLocalModels, setLoadingLocalModels] = useState(false);
   const [voices, setVoices] = useState<VoiceOption[]>(() => ttsService.getSystemVoices());
+
+  const refreshLocalModels = async (baseUrl: string) => {
+    if (!isLocalAiEndpoint(baseUrl)) {
+      setLocalModels([]);
+      return;
+    }
+    setLoadingLocalModels(true);
+    try {
+      const models = await fetchLocalAiModels(baseUrl);
+      setLocalModels(models);
+      if (models.length > 0 && !models.includes(draft.model)) {
+        setDraft((prev) => (models.includes(prev.model) ? prev : { ...prev, model: models[0] }));
+      }
+    } finally {
+      setLoadingLocalModels(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isLocalEndpoint) {
+      refreshLocalModels(draft.apiBaseUrl);
+    } else {
+      setLocalModels([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.apiBaseUrl]);
 
   useEffect(() => {
     const loadVoices = () => setVoices(ttsService.getSystemVoices());
@@ -120,13 +148,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
               <div className="settings-field">
-                <label>模型名称</label>
-                <input
-                  className="text-input"
-                  value={draft.model}
-                  onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-                  placeholder="gpt-4o-mini / deepseek-chat"
-                />
+                <label className="settings-label-row">
+                  <span>模型名称</span>
+                  {isLocalEndpoint && (
+                    <button
+                      type="button"
+                      className="composer-link"
+                      onClick={() => refreshLocalModels(draft.apiBaseUrl)}
+                      disabled={loadingLocalModels}
+                      title="重新读取本地已安装的模型列表"
+                    >
+                      <RefreshCw size={11} className={loadingLocalModels ? 'spin' : ''} />
+                      {loadingLocalModels ? '读取中' : '刷新模型'}
+                    </button>
+                  )}
+                </label>
+                {isLocalEndpoint && localModels.length > 0 ? (
+                  <select
+                    className="select-input"
+                    value={localModels.includes(draft.model) ? draft.model : localModels[0]}
+                    onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                  >
+                    {localModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="text-input"
+                    value={draft.model}
+                    onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                    placeholder="gpt-4o-mini / deepseek-chat"
+                  />
+                )}
               </div>
             </div>
 
@@ -368,6 +424,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
 
+            <div className="settings-field">
+              <label>听背主动回忆停顿（先读标题 → 停顿思考 → 读正文）</label>
+              <select
+                className="select-input"
+                value={draft.ttsRecallPauseSeconds || 0}
+                onChange={(e) =>
+                  setDraft({ ...draft, ttsRecallPauseSeconds: Number(e.target.value) })
+                }
+              >
+                <option value={0}>关闭（直接朗读正文）</option>
+                <option value={3}>停顿 3 秒（快节奏回忆）</option>
+                <option value={5}>停顿 5 秒（标准主动回忆 · 推荐）</option>
+                <option value={8}>停顿 8 秒（深度完整复述）</option>
+              </select>
+            </div>
+
             <div className="settings-inline-bar">
               <span className="muted-hint">可立即试听当前朗读配置</span>
               <button
@@ -386,6 +458,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="settings-sec-title">
               <Keyboard size={15} /> 启动与全局快捷键
             </div>
+            <p className="muted-hint">
+              窗口内快捷操作：Cmd/Ctrl + ←/→ 切条 · Space 偷看/隐藏 · Cmd/Ctrl + L 朗读 · 1/2/3 标掌握度
+            </p>
             <div>
               <div
                 className="toggle-row"

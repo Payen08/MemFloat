@@ -1640,6 +1640,9 @@ body,
   padding: 3px;
   border-radius: var(--radius-sm);
 }
+.scope-pills-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .scope-pill-btn {
   border: none;
   background: transparent;
@@ -1729,6 +1732,134 @@ body,
 }
 .jump-mastery-dot.unfamiliar {
   background: var(--amber);
+}
+.jump-chapter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 4px;
+}
+.jump-chapter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--field-bg);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s, color 0.15s;
+}
+.jump-chapter-header:hover {
+  background: var(--field-bg-hover);
+  color: var(--text);
+}
+.jump-chapter-header.has-active {
+  color: var(--accent);
+}
+.jump-chapter-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jump-chapter-caret {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+.jump-chapter-caret.open {
+  transform: rotate(90deg);
+}
+.jump-chapter-count {
+  font-weight: 500;
+  opacity: 0.7;
+}
+.jump-chapter-star {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+.jump-chapter-star:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.jump-chapter-star.starred {
+  color: var(--amber);
+}
+.settings-label-row {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.missed-words-card {
+  background: var(--card-solid);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.missed-words-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+.missed-words-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.missed-word-chip {
+  border: none;
+  background: var(--field-bg);
+  color: var(--text);
+  border-radius: var(--radius-pill);
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.missed-word-chip:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.missed-word-count {
+  color: var(--rose, #f43f5e);
+  font-weight: 600;
+  font-size: 11px;
+}
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: spin 0.9s linear infinite;
 }
 .jump-title {
   overflow: hidden;

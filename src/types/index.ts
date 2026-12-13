@@ -29,6 +29,7 @@ export interface MaterialUnit {
   knowledgeExpand?: string;
   reciteHistory?: Array<{ input: string; accuracy: number; timestamp: number; targetKey?: string }>;
   sentenceMastery?: Record<number, MasteryLevel>;
+  missedWords?: Record<string, number>;
   starred?: boolean;
   mastery: MasteryLevel;
   errorCount: number;
@@ -122,6 +123,7 @@ export interface AppSettings {
   ttsRate: number;
   ttsLoop: boolean;
   ttsAutoNext: boolean;
+  ttsRecallPauseSeconds?: number;
   ttsApiUrl: string;
   ttsApiKey: string;
   ttsModel: string;

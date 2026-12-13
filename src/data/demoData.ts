@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ttsRate: 1,
   ttsLoop: false,
   ttsAutoNext: false,
+  ttsRecallPauseSeconds: 0,
   ttsApiUrl: 'https://api.openai.com/v1/audio/speech',
   ttsApiKey: '',
   ttsModel: 'tts-1',
