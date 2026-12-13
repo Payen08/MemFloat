@@ -7,11 +7,15 @@ export interface VoiceOption {
 }
 
 export const NEURAL_VOICE_PRESETS: VoiceOption[] = [
-  { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓 · 温暖自然女声（推荐）', lang: 'zh-CN' },
-  { id: 'zh-CN-YunxiNeural', name: '云希 · 阳光清晰男声', lang: 'zh-CN' },
+  { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓 · 温暖自然女声（中英自动切纯正美音 · 推荐）', lang: 'zh-CN' },
+  { id: 'zh-CN-YunxiNeural', name: '云希 · 阳光清晰男声（中英自动切纯正美音）', lang: 'zh-CN' },
   { id: 'zh-CN-YunyangNeural', name: '云扬 · 专业播音男声（古文/考公）', lang: 'zh-CN' },
   { id: 'zh-CN-XiaoyiNeural', name: '晓伊 · 柔和轻快女声', lang: 'zh-CN' },
   { id: 'zh-CN-YunjianNeural', name: '云健 · 沉稳磁性男声', lang: 'zh-CN' },
+  { id: 'en-US-AvaMultilingualNeural', name: 'Ava · 中英双语母语女声（纯正美音）', lang: 'en-US' },
+  { id: 'en-US-EmmaMultilingualNeural', name: 'Emma · 中英双语知性女声（纯正美音）', lang: 'en-US' },
+  { id: 'en-US-AndrewMultilingualNeural', name: 'Andrew · 中英双语播音男声（纯正美音）', lang: 'en-US' },
+  { id: 'en-US-BrianMultilingualNeural', name: 'Brian · 中英双语沉稳男声（纯正美音）', lang: 'en-US' },
   { id: 'en-US-AriaNeural', name: 'Aria · 自然美式英语女声', lang: 'en-US' },
 ];
 
@@ -211,17 +215,27 @@ class TtsService {
       return;
     }
 
+    const cjkCount = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+    const latinCount = (text.match(/[A-Za-z]/g) || []).length;
+    const isEnglishText = latinCount >= 2 && (cjkCount === 0 || latinCount > cjkCount * 2);
+
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'zh-CN';
+    utterance.lang = isEnglishText ? 'en-US' : 'zh-CN';
     utterance.rate = Math.min(2, Math.max(0.5, settings.ttsRate || 1));
     utterance.pitch = 1;
 
     const voices = window.speechSynthesis
       .getVoices()
       .filter((v) => !ROBOTIC_VOICES_RE.test(v.name));
-    if (settings.ttsVoice) {
+    if (settings.ttsVoice && !isEnglishText) {
       const matched = voices.find((v) => v.voiceURI === settings.ttsVoice);
       if (matched) utterance.voice = matched;
+    } else if (isEnglishText) {
+      const preferredEn =
+        voices.find((v) => /samantha|alex|ava|allison|aria/i.test(v.name)) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en-us')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+      if (preferredEn) utterance.voice = preferredEn;
     } else {
       // Strictly prefer natural Mandarin (Tingting / Meijia) and exclude robotic Eloquence voices
       const preferred =
