@@ -215,6 +215,21 @@ function resolveDictMasterZipPath(file: string): { path: string; removable: bool
   if (fs.existsSync(installedPath)) {
     return { path: installedPath, removable: true };
   }
+  const bundledCandidates = [
+    path.join(app.getAppPath(), 'resources', 'vocab', 'books', file),
+    path.join(process.cwd(), 'resources', 'vocab', 'books', file),
+    path.join(__dirname, '..', 'resources', 'vocab', 'books', file),
+    path.join(process.resourcesPath || '', 'vocab', 'books', file),
+  ];
+  for (const fp of bundledCandidates) {
+    try {
+      if (fp && fs.existsSync(fp)) {
+        return { path: fp, removable: false };
+      }
+    } catch {
+      // ignore
+    }
+  }
   const pubDir = findLearnMorePublicDir();
   if (pubDir) {
     const localPath = path.join(pubDir, 'dict-master', 'book', file);
@@ -336,6 +351,27 @@ function indexEntries(entries: VocabEntry[]): void {
   }
 }
 
+function findEssentialWordsJsonPath(): string | null {
+  const candidates = [
+    path.join(app.getAppPath(), 'resources', 'vocab', 'essential-advanced-words.json'),
+    path.join(process.cwd(), 'resources', 'vocab', 'essential-advanced-words.json'),
+    path.join(__dirname, '..', 'resources', 'vocab', 'essential-advanced-words.json'),
+    path.join(process.resourcesPath || '', 'vocab', 'essential-advanced-words.json'),
+  ];
+  const pubDir = findLearnMorePublicDir();
+  if (pubDir) {
+    candidates.push(path.join(pubDir, 'essential-advanced-words.json'));
+  }
+  for (const fp of candidates) {
+    try {
+      if (fp && fs.existsSync(fp)) return fp;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
 /**
  * Load essential-advanced-words.json (2,331 words with 词根记忆 & 真题例句)
  */
@@ -343,10 +379,8 @@ function loadEssentialAdvancedBook(): VocabEntry[] {
   const cached = bookCache.get('essential-advanced');
   if (cached) return cached;
 
-  const pubDir = findLearnMorePublicDir();
-  if (!pubDir) return [];
-  const filePath = path.join(pubDir, 'essential-advanced-words.json');
-  if (!fs.existsSync(filePath)) return [];
+  const filePath = findEssentialWordsJsonPath();
+  if (!filePath) return [];
 
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Array<{
@@ -677,12 +711,11 @@ async function loadCsvFile(
 }
 
 function buildBookCatalog(): VocabBookInfo[] {
-  const pubDir = findLearnMorePublicDir();
   const books: VocabBookInfo[] = [];
 
   // 1. 必学进阶词 (essential-advanced-words.json)
-  const essentialPath = pubDir ? path.join(pubDir, 'essential-advanced-words.json') : null;
-  const hasEssential = Boolean(essentialPath && fs.existsSync(essentialPath));
+  const essentialPath = findEssentialWordsJsonPath();
+  const hasEssential = Boolean(essentialPath);
   const essentialCached = bookCache.get('essential-advanced');
   if (hasEssential) {
     books.push({
