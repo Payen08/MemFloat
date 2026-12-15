@@ -26,6 +26,7 @@ import {
   Star,
   Search,
   Repeat,
+  BookA,
 } from 'lucide-react';
 import {
   AiEvaluationResult,
@@ -40,15 +41,19 @@ import {
   SourceType,
   StudyRecord,
   StudyTask,
+  VocabBookTag,
+  VocabState,
 } from './types';
 import { createInitialAppState, DEFAULT_SETTINGS } from './data/demoData';
 import { createDocumentFromText, generateId, mergeUpdatedDocument } from './services/contentParser';
 import { scheduleNextReview } from './services/spacedRepetition';
+import { VOCAB_BOOK_META } from './services/ebbinghaus';
 import { ttsService } from './services/ttsService';
 import { CollapsedBar } from './components/CollapsedBar';
 import { LyricOverlay } from './components/LyricOverlay';
 import { ReciteStage } from './components/ReciteStage';
 import { AiTutorView } from './components/AiTutorView';
+import { VocabStage } from './components/VocabStage';
 import { DisplayPopover } from './components/DisplayPopover';
 import { QuickImportModal } from './components/QuickImportModal';
 import { ManagerCenter } from './components/ManagerCenter';
@@ -56,11 +61,21 @@ import { SettingsModal } from './components/SettingsModal';
 
 const LOCAL_STORAGE_KEY = 'memfloat_app_state_v1';
 
+const DEFAULT_VOCAB_STATE: VocabState = {
+  activeBook: 'essential-advanced',
+  dailyGoal: 20,
+  shuffleOrder: false,
+  autoSpeak: false,
+  progress: {},
+  dailyLogs: [],
+};
+
 const ALL_MODES: Array<{ id: ReciteMode; label: string; short: string; desc: string }> = [
   { id: 'original', label: '原文背诵', short: '原文', desc: '完整展示原文，自主阅读记忆' },
   { id: 'keyword', label: '关键词背诵', short: '关键词', desc: '遮挡关键词，点击逐步提示' },
   { id: 'typing', label: '打字复述', short: '打字', desc: '逐字对比，标记错漏多字' },
   { id: 'ai', label: 'AI 智能带背', short: 'AI带背', desc: '理解、提问、分级提示与评估' },
+  { id: 'vocab', label: '英语单词', short: '单词', desc: 'ECDICT 词库与艾宾浩斯记忆曲线' },
   { id: 'sentence', label: '逐句背诵', short: '逐句', desc: '拆分为独立句子逐个攻克' },
   { id: 'paragraph', label: '整段背诵', short: '整段', desc: '按自然段与核心词记忆' },
   { id: 'outline', label: '提纲背诵', short: '提纲', desc: '仅看标题与逻辑框架回忆' },
@@ -103,6 +118,13 @@ export default function App() {
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
     }, 2600);
+  }, []);
+
+  const handleUpdateVocab = useCallback((updater: (prev: VocabState) => VocabState) => {
+    setState((prev) => ({
+      ...prev,
+      vocab: updater(prev.vocab || DEFAULT_VOCAB_STATE),
+    }));
   }, []);
 
   // Load persisted data from Electron or localStorage
@@ -1213,20 +1235,41 @@ export default function App() {
         title="双击可快速收起为悬浮条"
       >
         <div className="topbar-left no-drag">
-          <button
-            type="button"
-            className={`doc-switcher-btn ${showDocMenu ? 'active' : ''}`}
-            onClick={() => {
-              setShowDocMenu((v) => !v);
-              setShowModeMenu(false);
-              setShowMoreMenu(false);
-              setShowJumpPopover(false);
-            }}
-            title={activeDoc.title}
-          >
-            <span className="doc-switcher-text">{activeDoc.title}</span>
-            <ChevronDown size={13} className="doc-switcher-caret" />
-          </button>
+          {state.activeMode === 'vocab' ? (
+            <button
+              type="button"
+              className={`doc-switcher-btn ${showDocMenu ? 'active' : ''}`}
+              onClick={() => {
+                setShowDocMenu((v) => !v);
+                setShowModeMenu(false);
+                setShowMoreMenu(false);
+                setShowJumpPopover(false);
+              }}
+              title="切换英语词书"
+            >
+              <span className="doc-switcher-text">
+                {VOCAB_BOOK_META.find(
+                  (b) => b.id === (state.vocab?.activeBook || 'essential-advanced')
+                )?.label || '必学进阶词'}
+              </span>
+              <ChevronDown size={13} className="doc-switcher-caret" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`doc-switcher-btn ${showDocMenu ? 'active' : ''}`}
+              onClick={() => {
+                setShowDocMenu((v) => !v);
+                setShowModeMenu(false);
+                setShowMoreMenu(false);
+                setShowJumpPopover(false);
+              }}
+              title={activeDoc.title}
+            >
+              <span className="doc-switcher-text">{activeDoc.title}</span>
+              <ChevronDown size={13} className="doc-switcher-caret" />
+            </button>
+          )}
 
           <button
             className={`mode-trigger-pill ${showModeMenu ? 'active' : ''}`}
@@ -1239,26 +1282,31 @@ export default function App() {
             title="切换背诵模式"
           >
             {state.activeMode === 'ai' && <Bot size={13} />}
+            {state.activeMode === 'vocab' && <BookA size={13} />}
             <span>{currentModeMeta.short}</span>
             <ChevronDown size={12} />
           </button>
         </div>
 
         <div className="topbar-actions no-drag">
-          <button
-            className={`icon-btn ${isSpeaking ? 'active speaking-pulse' : ''}`}
-            onClick={handleToggleSpeak}
-            title={isSpeaking ? '停止朗读' : '朗读当前内容'}
-          >
-            {isSpeaking ? <Square size={12} /> : <Volume2 size={15} />}
-          </button>
-          <button
-            className="icon-btn"
-            onClick={handleToggleLyricMode}
-            title="桌面歌词模式（屏幕只显示一句/一段）"
-          >
-            <Captions size={15} />
-          </button>
+          {state.activeMode !== 'vocab' && (
+            <>
+              <button
+                className={`icon-btn ${isSpeaking ? 'active speaking-pulse' : ''}`}
+                onClick={handleToggleSpeak}
+                title={isSpeaking ? '停止朗读' : '朗读当前内容'}
+              >
+                {isSpeaking ? <Square size={12} /> : <Volume2 size={15} />}
+              </button>
+              <button
+                className="icon-btn"
+                onClick={handleToggleLyricMode}
+                title="桌面歌词模式（屏幕只显示一句/一段）"
+              >
+                <Captions size={15} />
+              </button>
+            </>
+          )}
           <button
             className={`icon-btn ${state.settings.alwaysOnTop ? 'active' : ''}`}
             onClick={handleTogglePin}
@@ -1294,24 +1342,48 @@ export default function App() {
         </div>
       </header>
 
-      {/* Ultra-Thin Reading Progress Bar */}
-      <div
-        className="top-progress-track"
-        title={`当前进度：第 ${safeUnitIndex + 1} / ${activeDoc.units.length} 段（${Math.round(
-          ((safeUnitIndex + 1) / Math.max(1, activeDoc.units.length)) * 100
-        )}%）`}
-      >
-        <div
-          className="top-progress-fill"
-          style={{
-            width: `${Math.round(((safeUnitIndex + 1) / Math.max(1, activeDoc.units.length)) * 100)}%`,
-          }}
-        />
-      </div>
+      {/* Ultra-Thin Reading / Vocab Progress Bar */}
+      {(() => {
+        if (state.activeMode === 'vocab') {
+          const vocabState = state.vocab || DEFAULT_VOCAB_STATE;
+          const d = new Date();
+          const todayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+            d.getDate()
+          ).padStart(2, '0')}`;
+          const log = vocabState.dailyLogs.find((l) => l.date === todayKey);
+          const done = (log?.learned || 0) + (log?.reviewed || 0);
+          const pct = Math.min(100, Math.round((done / Math.max(1, vocabState.dailyGoal)) * 100));
+          return (
+            <div
+              className="top-progress-track"
+              title={`今日单词进度：${done} / ${vocabState.dailyGoal} 词（${pct}%）`}
+            >
+              <div className="top-progress-fill" style={{ width: `${pct}%` }} />
+            </div>
+          );
+        }
+        const pct = Math.round(((safeUnitIndex + 1) / Math.max(1, activeDoc.units.length)) * 100);
+        return (
+          <div
+            className="top-progress-track"
+            title={`当前进度：第 ${safeUnitIndex + 1} / ${activeDoc.units.length} 段（${pct}%）`}
+          >
+            <div className="top-progress-fill" style={{ width: `${pct}%` }} />
+          </div>
+        );
+      })()}
 
       {/* Main Recitation Workspace */}
       <main className="floating-main no-drag">
-        {state.activeMode === 'ai' ? (
+        {state.activeMode === 'vocab' ? (
+          <VocabStage
+            vocab={state.vocab || DEFAULT_VOCAB_STATE}
+            settings={state.settings}
+            fontSize={state.settings.fontSize}
+            onUpdateVocab={handleUpdateVocab}
+            onToast={showToast}
+          />
+        ) : state.activeMode === 'ai' ? (
           <AiTutorView
             unit={activeUnit}
             settings={state.settings}
@@ -1435,7 +1507,8 @@ export default function App() {
         )}
       </main>
 
-      {/* Clean Single-Row Footer */}
+      {/* Clean Single-Row Footer (hidden in vocab mode where VocabStage has its own Ebbinghaus controls) */}
+      {state.activeMode !== 'vocab' && (
       <footer className="floating-footer no-drag">
         <div className="nav-controls">
           <button className="icon-btn-sm" onClick={handlePrev} title="上一条">
@@ -1513,57 +1586,87 @@ export default function App() {
           </button>
         </div>
       </footer>
+      )}
 
-      {/* Document Switcher Popover (with 1-Click Delete) */}
+      {/* Document or Vocab Book Switcher Popover */}
       {showDocMenu && (
         <div className="popover-backdrop" onClick={() => setShowDocMenu(false)}>
           <div className="menu-popover doc-menu-popover no-drag" onClick={(e) => e.stopPropagation()}>
-            <div className="doc-menu-list">
-              {state.documents.map((d) => {
-                const isActive = d.id === activeDoc.id;
-                return (
-                  <div
-                    key={d.id}
-                    className={`doc-menu-row ${isActive ? 'active' : ''}`}
-                    onClick={() => {
-                      handleSwitchDocument(d.id);
-                      setShowDocMenu(false);
-                    }}
-                  >
-                    <span className="doc-menu-check">{isActive ? <Check size={13} /> : null}</span>
-                    <span className="doc-menu-title" title={d.title}>
-                      {d.title}
-                    </span>
-                    <span className="doc-menu-count">{d.units.length}段</span>
-                    {state.documents.length > 1 && (
-                      <button
-                        type="button"
-                        className="icon-btn-sm danger doc-menu-del"
-                        title="删除此资料"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteDocument(d.id);
+            {state.activeMode === 'vocab' ? (
+              <div className="doc-menu-list">
+                {VOCAB_BOOK_META.map((b) => {
+                  const isActive = (state.vocab?.activeBook || 'essential-advanced') === b.id;
+                  return (
+                    <div
+                      key={b.id}
+                      className={`doc-menu-row ${isActive ? 'active' : ''}`}
+                      onClick={() => {
+                        handleUpdateVocab((prev) => ({
+                          ...prev,
+                          activeBook: b.id as VocabBookTag,
+                        }));
+                        setShowDocMenu(false);
+                      }}
+                    >
+                      <span className="doc-menu-check">{isActive ? <Check size={13} /> : null}</span>
+                      <span className="doc-menu-title" title={b.desc}>
+                        {b.label}
+                      </span>
+                      <span className="doc-menu-count">{b.desc.slice(0, 8)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                <div className="doc-menu-list">
+                  {state.documents.map((d) => {
+                    const isActive = d.id === activeDoc.id;
+                    return (
+                      <div
+                        key={d.id}
+                        className={`doc-menu-row ${isActive ? 'active' : ''}`}
+                        onClick={() => {
+                          handleSwitchDocument(d.id);
+                          setShowDocMenu(false);
                         }}
                       >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="menu-sep" />
-            <button
-              type="button"
-              className="menu-item"
-              onClick={() => {
-                setShowDocMenu(false);
-                setShowQuickImport(true);
-              }}
-            >
-              <Plus size={14} />
-              <span>导入新资料</span>
-            </button>
+                        <span className="doc-menu-check">{isActive ? <Check size={13} /> : null}</span>
+                        <span className="doc-menu-title" title={d.title}>
+                          {d.title}
+                        </span>
+                        <span className="doc-menu-count">{d.units.length}段</span>
+                        {state.documents.length > 1 && (
+                          <button
+                            type="button"
+                            className="icon-btn-sm danger doc-menu-del"
+                            title="删除此资料"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteDocument(d.id);
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="menu-sep" />
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => {
+                    setShowDocMenu(false);
+                    setShowQuickImport(true);
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>导入新资料</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1581,6 +1684,19 @@ export default function App() {
             >
               <Plus size={14} />
               <span>快速导入文本 / 文件</span>
+            </button>
+            <button
+              className={`menu-item ${state.activeMode === 'vocab' ? 'active' : ''}`}
+              onClick={() => {
+                setState((prev) => ({
+                  ...prev,
+                  activeMode: prev.activeMode === 'vocab' ? 'original' : 'vocab',
+                }));
+                setShowMoreMenu(false);
+              }}
+            >
+              <BookA size={14} />
+              <span>{state.activeMode === 'vocab' ? '返回文档背诵' : '英语单词 & 艾宾浩斯曲线'}</span>
             </button>
             <button
               className={`menu-item ${state.settings.ttsLoop ? 'active' : ''}`}

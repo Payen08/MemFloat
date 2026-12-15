@@ -20,6 +20,16 @@ import {
 } from './storage';
 import { parseFile } from './fileParser';
 import { synthesizeNeuralSpeech } from './ttsEngine';
+import {
+  downloadEcdictMini,
+  ensureEcdictLoaded,
+  importLocalEcdictCsv,
+  installVocabBook,
+  lookupEcdictWords,
+  queryEcdictBook,
+  searchEcdict,
+  uninstallVocabBook,
+} from './vocabEngine';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -536,6 +546,57 @@ function setupIPC() {
     if (result.canceled || result.filePaths.length === 0) return null;
     const raw = fs.readFileSync(result.filePaths[0], 'utf-8');
     return raw;
+  });
+
+  // ECDICT Vocabulary IPC
+  ipcMain.handle('vocab:getStatus', async () => {
+    return ensureEcdictLoaded();
+  });
+
+  ipcMain.handle('vocab:downloadEcdict', async () => {
+    return downloadEcdictMini();
+  });
+
+  ipcMain.handle('vocab:importCsv', async () => {
+    if (!mainWindow) return { ok: false, message: '窗口未就绪' };
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择 ECDICT 词典 CSV 文件（ecdict.csv / stardict.csv / ecdict.mini.csv）',
+      properties: ['openFile'],
+      filters: [
+        { name: 'ECDICT CSV 词典', extensions: ['csv'] },
+        { name: '全部文件', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, message: '已取消导入' };
+    }
+    return importLocalEcdictCsv(result.filePaths[0]);
+  });
+
+  ipcMain.handle(
+    'vocab:queryBook',
+    async (_event, payload: { book: string; limit?: number; offset?: number }) => {
+      return queryEcdictBook(payload.book, payload.limit, payload.offset);
+    }
+  );
+
+  ipcMain.handle(
+    'vocab:search',
+    async (_event, payload: { query: string; limit?: number }) => {
+      return searchEcdict(payload.query, payload.limit);
+    }
+  );
+
+  ipcMain.handle('vocab:lookupWords', async (_event, words: string[]) => {
+    return lookupEcdictWords(Array.isArray(words) ? words : []);
+  });
+
+  ipcMain.handle('vocab:installBook', async (_event, bookId: string) => {
+    return installVocabBook(bookId);
+  });
+
+  ipcMain.handle('vocab:uninstallBook', async (_event, bookId: string) => {
+    return uninstallVocabBook(bookId);
   });
 }
 

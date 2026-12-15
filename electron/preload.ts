@@ -45,6 +45,14 @@ export interface ElectronAPI {
   importBackup: () => Promise<string | null>;
   onShortcut: (callback: (action: string) => void) => () => void;
   onAlwaysOnTopChanged: (callback: (flag: boolean) => void) => () => void;
+  vocabGetStatus: () => Promise<unknown>;
+  vocabDownloadEcdict: () => Promise<unknown>;
+  vocabImportCsv: () => Promise<unknown>;
+  vocabQueryBook: (payload: { book: string; limit?: number; offset?: number }) => Promise<unknown>;
+  vocabSearch: (payload: { query: string; limit?: number }) => Promise<unknown>;
+  vocabLookupWords: (words: string[]) => Promise<unknown>;
+  vocabInstallBook: (bookId: string) => Promise<unknown>;
+  vocabUninstallBook: (bookId: string) => Promise<unknown>;
 }
 
 const api: ElectronAPI = {
@@ -92,6 +100,14 @@ const api: ElectronAPI = {
     ipcRenderer.on('window:alwaysOnTopChanged', listener);
     return () => ipcRenderer.removeListener('window:alwaysOnTopChanged', listener);
   },
+  vocabGetStatus: () => ipcRenderer.invoke('vocab:getStatus'),
+  vocabDownloadEcdict: () => ipcRenderer.invoke('vocab:downloadEcdict'),
+  vocabImportCsv: () => ipcRenderer.invoke('vocab:importCsv'),
+  vocabQueryBook: (payload) => ipcRenderer.invoke('vocab:queryBook', payload),
+  vocabSearch: (payload) => ipcRenderer.invoke('vocab:search', payload),
+  vocabLookupWords: (words) => ipcRenderer.invoke('vocab:lookupWords', words),
+  vocabInstallBook: (bookId) => ipcRenderer.invoke('vocab:installBook', bookId),
+  vocabUninstallBook: (bookId) => ipcRenderer.invoke('vocab:uninstallBook', bookId),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);

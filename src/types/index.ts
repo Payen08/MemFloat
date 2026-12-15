@@ -8,7 +8,99 @@ export type ReciteMode =
   | 'outline'
   | 'blind'
   | 'typing'
-  | 'ai';
+  | 'ai'
+  | 'vocab';
+
+export type VocabBookTag =
+  | 'essential-advanced'
+  | 'kaoyan'
+  | 'cet4'
+  | 'cet6'
+  | 'ielts'
+  | 'toefl'
+  | 'gre'
+  | 'sat'
+  | 'gmat'
+  | 'bec'
+  | 'gaozhong'
+  | 'chuzhong'
+  | 'oxford'
+  | 'all'
+  | 'starred';
+
+export interface VocabBookInfo {
+  id: VocabBookTag;
+  name: string;
+  description: string;
+  category: '核心词书' | '考试词汇' | '基础教材' | '自定义';
+  difficulty: 'beginner' | 'intermediate' | 'advanced' | 'expert';
+  total: number;
+  sizeLabel?: string;
+  source: 'essential' | 'dict-master' | 'ecdict' | 'starter' | 'starred';
+  available: boolean;
+  installed: boolean;
+  removable?: boolean;
+}
+
+export interface VocabEntry {
+  word: string;
+  phonetic: string;
+  pos?: string;
+  definition: string;
+  translation: string;
+  memory?: string;
+  example?: string;
+  phrases?: string[];
+  derivedWords?: string[];
+  collins: number;
+  oxford: boolean;
+  tags: string[];
+  bnc: number;
+  frq: number;
+  exchange: string;
+}
+
+export interface VocabProgress {
+  word: string;
+  stage: number; // 0..8 Ebbinghaus stage
+  stabilityHours: number; // Memory stability S in R(t) = exp(-t / S)
+  reviewCount: number;
+  lapseCount: number;
+  starred?: boolean;
+  lastReviewedAt: number;
+  nextReviewAt: number;
+  history: Array<{
+    timestamp: number;
+    rating: 'forgot' | 'fuzzy' | 'known';
+    stageAfter: number;
+  }>;
+}
+
+export interface VocabDailyLog {
+  date: string; // YYYY-MM-DD
+  learned: number;
+  reviewed: number;
+}
+
+export interface VocabState {
+  activeBook: VocabBookTag;
+  dailyGoal: number;
+  shuffleOrder?: boolean;
+  autoSpeak?: boolean;
+  selectedDate?: string; // YYYY-MM-DD
+  selectedWords?: string[]; // 今日手动/自动挑选的单词列表
+  progress: Record<string, VocabProgress>;
+  dailyLogs: VocabDailyLog[];
+}
+
+export interface EcdictStatus {
+  loaded: boolean;
+  source: 'starter' | 'downloaded' | 'imported';
+  filePath?: string;
+  totalWords: number;
+  tagCounts: Record<string, number>;
+  books?: VocabBookInfo[];
+}
 
 export type ReciteScope = 'sentence' | 'paragraph' | 'document' | 'custom';
 
@@ -143,6 +235,7 @@ export interface AppState {
   activeScope: ReciteScope;
   customUnitRange: [number, number] | null;
   categories: string[];
+  vocab?: VocabState;
 }
 
 export interface DiffToken {
@@ -212,6 +305,22 @@ export interface ElectronAPI {
   importBackup: () => Promise<string | null>;
   onShortcut: (callback: (action: string) => void) => () => void;
   onAlwaysOnTopChanged: (callback: (flag: boolean) => void) => () => void;
+  // ECDICT Vocabulary IPC
+  vocabGetStatus: () => Promise<EcdictStatus>;
+  vocabDownloadEcdict: () => Promise<{ ok: boolean; message: string; status?: EcdictStatus }>;
+  vocabImportCsv: () => Promise<{ ok: boolean; message: string; status?: EcdictStatus }>;
+  vocabQueryBook: (payload: {
+    book: VocabBookTag;
+    limit?: number;
+    offset?: number;
+  }) => Promise<{ entries: VocabEntry[]; total: number }>;
+  vocabSearch: (payload: {
+    query: string;
+    limit?: number;
+  }) => Promise<VocabEntry[]>;
+  vocabLookupWords: (words: string[]) => Promise<VocabEntry[]>;
+  vocabInstallBook: (bookId: VocabBookTag) => Promise<{ ok: boolean; message: string; status?: EcdictStatus }>;
+  vocabUninstallBook: (bookId: VocabBookTag) => Promise<{ ok: boolean; message: string; status?: EcdictStatus }>;
 }
 
 declare global {
