@@ -3,11 +3,13 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Download,
+  Eye,
+  EyeOff,
   FolderUp,
+  Headphones,
   Keyboard,
   Library,
   Lightbulb,
@@ -54,7 +56,18 @@ interface VocabStageProps {
 
 type VocabSubTab = 'study' | 'library' | 'curve' | 'dict';
 type StudySubMode = 'flashcard' | 'spell';
-type WordSortMode = 'default' | 'az' | 'za' | 'unlearned';
+type SpellStyle = 'follow' | 'blind' | 'dictation';
+type WordSortMode = 'default' | 'az' | 'za' | 'unlearned' | 'random';
+
+interface SessionSummaryState {
+  targetCount: number;
+  completedCount: number;
+  knownCount: number;
+  fuzzyCount: number;
+  forgotWords: VocabEntry[];
+  startedAt: number;
+  finished: boolean;
+}
 
 const DIFFICULTY_LABEL: Record<VocabBookInfo['difficulty'], { text: string; cls: string }> = {
   beginner: { text: '基础', cls: 'easy' },
@@ -221,10 +234,32 @@ export const VocabStage: React.FC<VocabStageProps> = ({
   const [forcedWord, setForcedWord] = useState<VocabEntry | null>(null);
   const [sessionRetryWords, setSessionRetryWords] = useState<string[]>([]);
   const [revealed, setRevealed] = useState(false);
-  const [spellInput, setSpellInput] = useState('');
-  const [spellChecked, setSpellChecked] = useState<'idle' | 'correct' | 'wrong'>('idle');
+  // TypeWords-style direct letter-by-letter typing state
+  const [typedPrefix, setTypedPrefix] = useState('');
+  const [wrongChar, setWrongChar] = useState<string | null>(null);
+  const [wrongCountInWord, setWrongCountInWord] = useState(0);
+  const [spellStyle, setSpellStyle] = useState<SpellStyle>('follow');
+  const [peekSpell, setPeekSpell] = useState(false);
+  const [spellCompleted, setSpellCompleted] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [speakingWord, setSpeakingWord] = useState<string | null>(null);
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => Date.now());
+  const wrongTimerRef = useRef<number | null>(null);
+  const autoAdvanceTimerRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
+  // Chapter / Session Settlement state (default 20 words, or custom selected count)
+  const [sessionState, setSessionState] = useState<SessionSummaryState>(() => ({
+    targetCount: Math.max(5, vocab.dailyGoal || 20),
+    completedCount: 0,
+    knownCount: 0,
+    fuzzyCount: 0,
+    forgotWords: [],
+    startedAt: Date.now(),
+    finished: false,
+  }));
+  const [pickerBatchSize, setPickerBatchSize] = useState<number>(vocab.dailyGoal || 20);
+  const [pickerRandomSeed, setPickerRandomSeed] = useState<number>(() => Date.now());
 
   // Library & Manual Word Selection state (Learn-More inspired dual view)
   const [inspectBookId, setInspectBookId] = useState<VocabBookTag | null>(null);
@@ -234,13 +269,72 @@ export const VocabStage: React.FC<VocabStageProps> = ({
   const [pickerSort, setPickerSort] = useState<WordSortMode>('default');
   const [collapsedLetters, setCollapsedLetters] = useState<Record<string, boolean>>({});
   const [draftSelected, setDraftSelected] = useState<string[]>([]);
+  const lastClickedWordRef = useRef<string | null>(null);
 
   // Dictionary search state
   const [dictQuery, setDictQuery] = useState('');
   const [dictResults, setDictResults] = useState<VocabEntry[]>([]);
   const [selectedDictEntry, setSelectedDictEntry] = useState<VocabEntry | null>(null);
   const [searchingDict, setSearchingDict] = useState(false);
-  const spellInputRef = useRef<HTMLInputElement | null>(null);
+
+  const playTypingTone = useCallback(
+    (kind: 'key' | 'wrong' | 'success') => {
+      if (!soundEnabled) return;
+      try {
+        const AudioCtx =
+          window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
+        const ctx = audioCtxRef.current;
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        if (kind === 'key') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(180, now + 0.032);
+          gain.gain.setValueAtTime(0.06, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+          osc.start(now);
+          osc.stop(now + 0.04);
+        } else if (kind === 'wrong') {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(175, now);
+          osc.frequency.linearRampToValueAtTime(135, now + 0.09);
+          gain.gain.setValueAtTime(0.055, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+          osc.start(now);
+          osc.stop(now + 0.11);
+        } else {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(660, now);
+          osc.frequency.setValueAtTime(880, now + 0.06);
+          gain.gain.setValueAtTime(0.065, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+          osc.start(now);
+          osc.stop(now + 0.17);
+        }
+      } catch {
+        // ignore audio errors
+      }
+    },
+    [soundEnabled]
+  );
+
+  const resetTypingState = useCallback(() => {
+    if (wrongTimerRef.current) window.clearTimeout(wrongTimerRef.current);
+    if (autoAdvanceTimerRef.current) window.clearTimeout(autoAdvanceTimerRef.current);
+    setTypedPrefix('');
+    setWrongChar(null);
+    setWrongCountInWord(0);
+    setPeekSpell(false);
+    setSpellCompleted(false);
+  }, []);
 
   const todayStr = getTodayStr();
   const todaySelectedWords = useMemo(() => {
@@ -256,6 +350,15 @@ export const VocabStage: React.FC<VocabStageProps> = ({
       setDraftSelected(todaySelectedWords);
     }
   }, [inspectBookId, todaySelectedWords]);
+
+  // Keep batch target in sync when user changes dailyGoal before starting a batch
+  useEffect(() => {
+    setSessionState((prev) =>
+      prev.completedCount === 0 && todaySelectedWords.length === 0
+        ? { ...prev, targetCount: Math.max(5, vocab.dailyGoal || 20) }
+        : prev
+    );
+  }, [vocab.dailyGoal, todaySelectedWords.length]);
 
   const loadEntriesForBook = useCallback(
     async (book: VocabBookTag): Promise<VocabEntry[]> => {
@@ -315,8 +418,7 @@ export const VocabStage: React.FC<VocabStageProps> = ({
     setForcedWord(null);
     setSessionRetryWords([]);
     setRevealed(false);
-    setSpellInput('');
-    setSpellChecked('idle');
+    resetTypingState();
     refreshStatusAndBook(vocab.activeBook);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vocab.activeBook]);
@@ -412,12 +514,20 @@ export const VocabStage: React.FC<VocabStageProps> = ({
       const key = entry.word.toLowerCase();
       const prog = vocab.progress[key];
       if (!prog) {
-        if (selectedSet.has(key)) selectedNew.push(entry);
-        else fresh.push(entry);
+        if (!selectedSet.has(key)) fresh.push(entry);
       } else if (prog.nextReviewAt <= now) {
         due.push({ entry, prog });
       } else {
         upcoming.push({ entry, prog });
+      }
+    }
+
+    // Preserve exact manual / randomized order of todaySelectedWords
+    for (const w of todaySelectedWords) {
+      const key = w.toLowerCase();
+      const entry = entryMap.get(key);
+      if (entry && !vocab.progress[key]) {
+        selectedNew.push(entry);
       }
     }
 
@@ -432,6 +542,7 @@ export const VocabStage: React.FC<VocabStageProps> = ({
 
     if (isShuffled) {
       due.sort((a, b) => hashWord(a.entry.word) - hashWord(b.entry.word));
+      selectedNew.sort((a, b) => hashWord(a.word) - hashWord(b.word));
       fresh.sort((a, b) => hashWord(a.word) - hashWord(b.word));
       upcoming.sort((a, b) => hashWord(a.entry.word) - hashWord(b.entry.word));
     } else {
@@ -439,13 +550,20 @@ export const VocabStage: React.FC<VocabStageProps> = ({
       upcoming.sort((a, b) => a.prog.nextReviewAt - b.prog.nextReviewAt);
     }
 
-    // Interleave session retry words so forgotten words reappear soon
-    const ordered: VocabEntry[] = [
-      ...due.map((x) => x.entry),
-      ...selectedNew,
-      ...fresh,
-      ...upcoming.map((x) => x.entry),
-    ];
+    // If user explicitly picked a batch (e.g. 随机选 -> 开始记忆), start with that batch right away
+    const ordered: VocabEntry[] =
+      selectedNew.length > 0
+        ? [
+            ...selectedNew,
+            ...due.map((x) => x.entry),
+            ...fresh,
+            ...upcoming.map((x) => x.entry),
+          ]
+        : [
+            ...due.map((x) => x.entry),
+            ...fresh,
+            ...upcoming.map((x) => x.entry),
+          ];
 
     if (sessionRetryWords.length > 0) {
       const firstRetryKey = sessionRetryWords[0].toLowerCase();
@@ -501,13 +619,18 @@ export const VocabStage: React.FC<VocabStageProps> = ({
     [settings]
   );
 
-  // Auto-speak when word changes if enabled
+  // Auto-speak when word changes if autoSpeak is enabled OR in pure dictation mode
   useEffect(() => {
-    if (subTab === 'study' && vocab.autoSpeak && currentEntry?.word) {
+    if (
+      subTab === 'study' &&
+      !sessionState.finished &&
+      currentEntry?.word &&
+      (vocab.autoSpeak || (studyMode === 'spell' && spellStyle === 'dictation'))
+    ) {
       speakWord(currentEntry.word);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentEntry?.word, subTab, vocab.autoSpeak]);
+  }, [currentEntry?.word, subTab, vocab.autoSpeak, studyMode, spellStyle, sessionState.finished]);
 
   const handleRate = useCallback(
     (rating: 'forgot' | 'fuzzy' | 'known') => {
@@ -549,13 +672,62 @@ export const VocabStage: React.FC<VocabStageProps> = ({
         return rating === 'forgot' ? [...rest, currentEntry.word] : rest;
       });
 
+      // Update current chapter/batch session progress for settlement card
+      setSessionState((prev) => {
+        const nextCompleted = prev.completedCount + 1;
+        const alreadyForgot = prev.forgotWords.some((w) => w.word.toLowerCase() === key);
+        const nextForgot =
+          rating === 'forgot' && !alreadyForgot
+            ? [...prev.forgotWords, currentEntry]
+            : prev.forgotWords;
+        return {
+          ...prev,
+          completedCount: nextCompleted,
+          knownCount: prev.knownCount + (rating === 'known' ? 1 : 0),
+          fuzzyCount: prev.fuzzyCount + (rating === 'fuzzy' ? 1 : 0),
+          forgotWords: nextForgot,
+          finished: nextCompleted >= prev.targetCount,
+        };
+      });
+
       setForcedWord(null);
       setRevealed(false);
-      setSpellInput('');
-      setSpellChecked('idle');
+      resetTypingState();
     },
-    [currentEntry, onUpdateVocab, todayStr, vocab.progress]
+    [currentEntry, onUpdateVocab, resetTypingState, todayStr, vocab.progress]
   );
+
+  const handleMarkTooEasy = useCallback(() => {
+    if (!currentEntry) return;
+    const key = currentEntry.word.toLowerCase();
+    const now = Date.now();
+    const maxStage = EBBINGHAUS_STAGES[EBBINGHAUS_STAGES.length - 1];
+    onUpdateVocab((prev) => ({
+      ...prev,
+      progress: {
+        ...prev.progress,
+        [key]: {
+          word: currentEntry.word,
+          stage: maxStage.stage,
+          stabilityHours: maxStage.stabilityHours,
+          reviewCount: (prev.progress[key]?.reviewCount || 0) + 1,
+          lapseCount: prev.progress[key]?.lapseCount || 0,
+          starred: prev.progress[key]?.starred || false,
+          lastReviewedAt: now,
+          nextReviewAt: now + maxStage.intervalMs,
+          history: [
+            ...(prev.progress[key]?.history || []).slice(-19),
+            { timestamp: now, rating: 'known', stageAfter: maxStage.stage },
+          ],
+        },
+      },
+    }));
+    setSessionRetryWords((prev) => prev.filter((w) => w.toLowerCase() !== key));
+    setForcedWord(null);
+    setRevealed(false);
+    resetTypingState();
+    onToast(`已将「${currentEntry.word}」标为熟词（30天后再复习）`);
+  }, [currentEntry, onToast, onUpdateVocab, resetTypingState]);
 
   const handleToggleStar = useCallback(
     (entry: VocabEntry) => {
@@ -589,13 +761,90 @@ export const VocabStage: React.FC<VocabStageProps> = ({
     [onUpdateVocab]
   );
 
-  const handleCheckSpell = useCallback(() => {
-    if (!currentEntry || !spellInput.trim()) return;
-    const ok = spellInput.trim().toLowerCase() === currentEntry.word.trim().toLowerCase();
-    setSpellChecked(ok ? 'correct' : 'wrong');
-    setRevealed(true);
-    if (ok) speakWord(currentEntry.word);
-  }, [currentEntry, spellInput, speakWord]);
+  // TypeWords-style direct global keyboard typing in Spell mode (no input box needed!)
+  useEffect(() => {
+    if (subTab !== 'study' || studyMode !== 'spell' || !currentEntry || sessionState.finished) return;
+    const target = currentEntry.word;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'r') {
+          e.preventDefault();
+          speakWord(target);
+        }
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        setPeekSpell((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        resetTypingState();
+        return;
+      }
+      if (spellCompleted) return;
+
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        setWrongChar(null);
+        setTypedPrefix((prev) => prev.slice(0, -1));
+        return;
+      }
+
+      if (e.key.length === 1 && /^[a-zA-Z'\- ]$/.test(e.key)) {
+        e.preventDefault();
+        const expectedChar = target[typedPrefix.length];
+        if (!expectedChar) return;
+
+        if (e.key.toLowerCase() === expectedChar.toLowerCase()) {
+          const nextPrefix = typedPrefix + expectedChar;
+          setTypedPrefix(nextPrefix);
+          setWrongChar(null);
+
+          if (nextPrefix.length === target.length) {
+            playTypingTone('success');
+            setSpellCompleted(true);
+            speakWord(target);
+            const hadMistake = wrongCountInWord > 0 || peekSpell;
+            autoAdvanceTimerRef.current = window.setTimeout(() => {
+              handleRate(hadMistake ? 'fuzzy' : 'known');
+            }, 520);
+          } else {
+            playTypingTone('key');
+          }
+        } else {
+          playTypingTone('wrong');
+          setWrongChar(e.key);
+          setWrongCountInWord((c) => c + 1);
+          if (wrongTimerRef.current) window.clearTimeout(wrongTimerRef.current);
+          wrongTimerRef.current = window.setTimeout(() => {
+            setWrongChar(null);
+          }, 360);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    subTab,
+    studyMode,
+    currentEntry,
+    typedPrefix,
+    spellCompleted,
+    wrongCountInWord,
+    peekSpell,
+    handleRate,
+    playTypingTone,
+    speakWord,
+    resetTypingState,
+    sessionState.finished,
+  ]);
 
   // Keyboard shortcuts in study flashcard mode
   useEffect(() => {
@@ -740,6 +989,21 @@ export const VocabStage: React.FC<VocabStageProps> = ({
         if (la !== lb) return la - lb;
         return a.word.localeCompare(b.word);
       });
+    } else if (pickerSort === 'random') {
+      const hashPicker = (w: string) => {
+        let h = pickerRandomSeed ^ 0x811c9dc5;
+        for (let i = 0; i < w.length; i++) {
+          h ^= w.charCodeAt(i);
+          h = Math.imul(h, 0x01000193);
+        }
+        return h >>> 0;
+      };
+      list.sort((a, b) => hashPicker(a.word) - hashPicker(b.word));
+    }
+
+    // In random mode, show a single flat group so random order stays truly shuffled
+    if (pickerSort === 'random') {
+      return [{ letter: '随机', items: list.slice(0, q ? 120 : 200) }];
     }
 
     // Group by first letter (A-Z) for Learn-More style collapsible sections
@@ -757,23 +1021,75 @@ export const VocabStage: React.FC<VocabStageProps> = ({
     if (pickerSort === 'az') keys.sort();
     else if (pickerSort === 'za') keys.sort((a, b) => b.localeCompare(a));
     return keys.map((letter) => ({ letter, items: groups.get(letter) || [] }));
-  }, [inspectBookId, inspectEntries, pickerSearch, pickerSort, vocab.progress]);
+  }, [inspectBookId, inspectEntries, pickerSearch, pickerSort, pickerRandomSeed, vocab.progress]);
 
   const draftSet = useMemo(
     () => new Set(draftSelected.map((w) => w.toLowerCase())),
     [draftSelected]
   );
 
-  const toggleDraftWord = (word: string) => {
+  const flatVisibleInspectWords = useMemo(() => {
+    const out: string[] = [];
+    for (const g of groupedInspectEntries) {
+      if (collapsedLetters[g.letter]) continue;
+      for (const item of g.items) out.push(item.word);
+    }
+    return out;
+  }, [groupedInspectEntries, collapsedLetters]);
+
+  const toggleDraftWord = (word: string, shiftKey = false) => {
     const key = word.toLowerCase();
+
+    // Shift + Click continuous range selection
+    if (shiftKey && lastClickedWordRef.current) {
+      const startIdx = flatVisibleInspectWords.findIndex(
+        (w) => w.toLowerCase() === lastClickedWordRef.current?.toLowerCase()
+      );
+      const endIdx = flatVisibleInspectWords.findIndex((w) => w.toLowerCase() === key);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        const rangeWords = flatVisibleInspectWords.slice(lo, hi + 1);
+        setDraftSelected((prev) => {
+          const map = new Map<string, string>();
+          for (const w of prev) map.set(w.toLowerCase(), w);
+          for (const w of rangeWords) {
+            if (map.size >= 200) break;
+            map.set(w.toLowerCase(), w);
+          }
+          return Array.from(map.values());
+        });
+        lastClickedWordRef.current = word;
+        return;
+      }
+    }
+
+    lastClickedWordRef.current = word;
     if (draftSet.has(key)) {
       setDraftSelected((prev) => prev.filter((w) => w.toLowerCase() !== key));
     } else {
-      if (draftSelected.length >= vocab.dailyGoal) {
-        onToast(`已达到今日新词目标（${vocab.dailyGoal} 词），可在词库页调整每日新词量`);
+      if (draftSelected.length >= 200) {
+        onToast('单次最多多选 200 个单词');
         return;
       }
       setDraftSelected((prev) => [...prev, word]);
+    }
+  };
+
+  const toggleSelectGroup = (items: VocabEntry[]) => {
+    const allChecked = items.length > 0 && items.every((it) => draftSet.has(it.word.toLowerCase()));
+    if (allChecked) {
+      const removeSet = new Set(items.map((it) => it.word.toLowerCase()));
+      setDraftSelected((prev) => prev.filter((w) => !removeSet.has(w.toLowerCase())));
+    } else {
+      setDraftSelected((prev) => {
+        const map = new Map<string, string>();
+        for (const w of prev) map.set(w.toLowerCase(), w);
+        for (const it of items) {
+          if (map.size >= 200) break;
+          map.set(it.word.toLowerCase(), it.word);
+        }
+        return Array.from(map.values());
+      });
     }
   };
 
@@ -783,16 +1099,17 @@ export const VocabStage: React.FC<VocabStageProps> = ({
       onToast('当前词书已全部学完！');
       return;
     }
+    const count = Math.max(1, pickerBatchSize);
     let picked: VocabEntry[];
     if (mode === 'sequential') {
-      picked = unlearned.slice(0, vocab.dailyGoal);
+      picked = unlearned.slice(0, count);
     } else {
       const copy = [...unlearned];
       for (let i = copy.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [copy[i], copy[j]] = [copy[j], copy[i]];
       }
-      picked = copy.slice(0, vocab.dailyGoal);
+      picked = copy.slice(0, count);
     }
     setDraftSelected(picked.map((e) => e.word));
     onToast(mode === 'sequential' ? `已顺选 ${picked.length} 个未学词` : `已随机挑选 ${picked.length} 个未学词`);
@@ -800,19 +1117,66 @@ export const VocabStage: React.FC<VocabStageProps> = ({
 
   const handleConfirmSelectedWords = () => {
     if (!inspectBookId) return;
+    const batchTarget = draftSelected.length > 0 ? draftSelected.length : Math.max(5, vocab.dailyGoal || 20);
     onUpdateVocab((prev) => ({
       ...prev,
       activeBook: inspectBookId,
       selectedDate: todayStr,
       selectedWords: draftSelected,
     }));
+    setSessionState({
+      targetCount: batchTarget,
+      completedCount: 0,
+      knownCount: 0,
+      fuzzyCount: 0,
+      forgotWords: [],
+      startedAt: Date.now(),
+      finished: false,
+    });
     setInspectBookId(null);
     setSubTab('study');
     onToast(
       draftSelected.length > 0
-        ? `已将 ${draftSelected.length} 个词加入今日记忆计划`
+        ? `已开启 ${draftSelected.length} 词本组练习（完成后自动结算）`
         : '已切换词书，开始背诵'
     );
+  };
+
+  const handleStartNextSession = (retryWrongOnly = false) => {
+    if (retryWrongOnly && sessionState.forgotWords.length > 0) {
+      const wrongList = sessionState.forgotWords;
+      onUpdateVocab((prev) => ({
+        ...prev,
+        selectedDate: todayStr,
+        selectedWords: wrongList.map((w) => w.word),
+      }));
+      setForcedWord(wrongList[0]);
+      setSessionState({
+        targetCount: wrongList.length,
+        completedCount: 0,
+        knownCount: 0,
+        fuzzyCount: 0,
+        forgotWords: [],
+        startedAt: Date.now(),
+        finished: false,
+      });
+      setRevealed(false);
+      resetTypingState();
+      return;
+    }
+
+    setSessionState({
+      targetCount: Math.max(5, vocab.dailyGoal || 20),
+      completedCount: 0,
+      knownCount: 0,
+      fuzzyCount: 0,
+      forgotWords: [],
+      startedAt: Date.now(),
+      finished: false,
+    });
+    setForcedWord(null);
+    setRevealed(false);
+    resetTypingState();
   };
 
   const forgotNext = previewNextStage(currentProg, 'forgot');
@@ -869,11 +1233,9 @@ export const VocabStage: React.FC<VocabStageProps> = ({
                 const next = studyMode === 'flashcard' ? 'spell' : 'flashcard';
                 setStudyMode(next);
                 setRevealed(false);
-                setSpellInput('');
-                setSpellChecked('idle');
-                if (next === 'spell') window.setTimeout(() => spellInputRef.current?.focus(), 60);
+                resetTypingState();
               }}
-              title={studyMode === 'spell' ? '当前拼写模式，点击切回识记' : '切换拼写模式'}
+              title={studyMode === 'spell' ? '当前拼写模式，点击切回识记' : '切换为 TypeWords 跟写/默写模式'}
             >
               {studyMode === 'spell' ? <Keyboard size={12} /> : <Sparkles size={12} />}
               {studyMode === 'spell' ? '拼写' : '识记'}
@@ -914,7 +1276,84 @@ export const VocabStage: React.FC<VocabStageProps> = ({
       {/* TAB 1: STUDY VIEW */}
       {subTab === 'study' && (
         <div className="vocab-study-body">
-          {loadingBook ? (
+          {sessionState.finished ? (
+            /* Chapter / Batch Settlement Summary Card */
+            <div className="vocab-summary-card">
+              <div className="vocab-summary-head">
+                <span className="vocab-summary-title">本组小节完成</span>
+                <span className="vocab-summary-badge">
+                  共 {sessionState.completedCount} 词
+                </span>
+              </div>
+
+              <div className="ebb-kpi-grid">
+                <div className="ebb-kpi-card">
+                  <span className="ebb-kpi-val green">
+                    {sessionState.completedCount > 0
+                      ? Math.round((sessionState.knownCount / sessionState.completedCount) * 100)
+                      : 100}
+                    %
+                  </span>
+                  <span className="ebb-kpi-label">一次记住率</span>
+                </div>
+                <div className="ebb-kpi-card">
+                  <span className="ebb-kpi-val accent">{sessionState.knownCount}</span>
+                  <span className="ebb-kpi-label">认识</span>
+                </div>
+                <div className="ebb-kpi-card">
+                  <span className="ebb-kpi-val amber">{sessionState.fuzzyCount}</span>
+                  <span className="ebb-kpi-label">模糊</span>
+                </div>
+                <div className="ebb-kpi-card">
+                  <span className="ebb-kpi-val">
+                    {Math.max(1, Math.round((Date.now() - sessionState.startedAt) / 1000))}s
+                  </span>
+                  <span className="ebb-kpi-label">本组用时</span>
+                </div>
+              </div>
+
+              {sessionState.forgotWords.length > 0 && (
+                <div className="vocab-summary-wrong-box">
+                  <div className="vocab-dict-section-label">
+                    本组未掌握词（点击发音 · 共 {sessionState.forgotWords.length} 个）
+                  </div>
+                  <div className="vocab-exchange-row">
+                    {sessionState.forgotWords.map((w) => (
+                      <button
+                        key={w.word}
+                        type="button"
+                        className="vocab-summary-wrong-chip"
+                        onClick={() => speakWord(w.word)}
+                      >
+                        <Volume2 size={11} />
+                        <strong>{w.word}</strong>
+                        <span>{w.translation.split('\n')[0]}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="vocab-summary-actions">
+                {sessionState.forgotWords.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-ghost-sm"
+                    onClick={() => handleStartNextSession(true)}
+                  >
+                    <RefreshCw size={12} /> 重练错词 ({sessionState.forgotWords.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  onClick={() => handleStartNextSession(false)}
+                >
+                  继续下一组 ({Math.max(5, vocab.dailyGoal || 20)} 词)
+                </button>
+              </div>
+            </div>
+          ) : loadingBook ? (
             <div className="vocab-empty-card">
               <Loader2 size={20} className="spin" />
               <span>正在加载词书...</span>
@@ -935,10 +1374,37 @@ export const VocabStage: React.FC<VocabStageProps> = ({
               {/* Word Header */}
               <div className="vocab-word-head">
                 <div className="vocab-word-main">
-                  {studyMode === 'spell' && !revealed ? (
-                    <div className="vocab-word-masked" style={{ fontSize: fontSize + 10 }}>
-                      {currentEntry.word[0]}
-                      {' _ '.repeat(Math.max(1, currentEntry.word.length - 1))}
+                  {studyMode === 'spell' ? (
+                    <div
+                      className={`tw-word-stage ${wrongChar ? 'shake' : ''} ${spellCompleted ? 'done' : ''}`}
+                      style={{ fontSize: fontSize + 13 }}
+                      title="直接敲击键盘拼写（Tab 偷看 · Esc 清空）"
+                    >
+                      {Array.from(currentEntry.word).map((ch, idx) => {
+                        const isTyped = idx < typedPrefix.length;
+                        const isCursor = idx === typedPrefix.length && !spellCompleted;
+                        const isWrongHere = isCursor && wrongChar !== null;
+                        const hideLetter =
+                          spellStyle !== 'follow' && !peekSpell && !isTyped && !spellCompleted;
+                        return (
+                          <span
+                            key={idx}
+                            className={`tw-char ${
+                              isTyped
+                                ? 'typed'
+                                : isWrongHere
+                                ? 'wrong'
+                                : isCursor
+                                ? 'cursor'
+                                : hideLetter
+                                ? 'hidden'
+                                : 'pending'
+                            }`}
+                          >
+                            {isWrongHere ? wrongChar : hideLetter ? '_' : ch}
+                          </span>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="vocab-word-text" style={{ fontSize: fontSize + 11 }}>
@@ -947,17 +1413,60 @@ export const VocabStage: React.FC<VocabStageProps> = ({
                   )}
 
                   <div className="vocab-phonetic-row">
-                    {currentEntry.phonetic && (
+                    {currentEntry.phonetic && !(studyMode === 'spell' && spellStyle === 'dictation' && !peekSpell && !spellCompleted) && (
                       <span className="vocab-phonetic">/{currentEntry.phonetic}/</span>
                     )}
                     <button
                       type="button"
                       className={`vocab-speak-btn ${speakingWord === currentEntry.word ? 'active' : ''}`}
                       onClick={() => speakWord(currentEntry.word)}
-                      title="朗读发音 (快捷键 R)"
+                      title={studyMode === 'spell' ? '朗读发音 (Cmd/Ctrl+R)' : '朗读发音 (快捷键 R)'}
                     >
                       <Volume2 size={14} />
                     </button>
+                    {studyMode === 'spell' && (
+                      <>
+                        <button
+                          type="button"
+                          className={`vocab-subtle-pill ${spellStyle !== 'follow' ? 'active' : ''}`}
+                          onClick={() => {
+                            const next: SpellStyle =
+                              spellStyle === 'follow'
+                                ? 'blind'
+                                : spellStyle === 'blind'
+                                ? 'dictation'
+                                : 'follow';
+                            setSpellStyle(next);
+                            setPeekSpell(false);
+                            if (next === 'dictation' && currentEntry) {
+                              speakWord(currentEntry.word);
+                            }
+                          }}
+                          title="点击循环切换：跟写（浅灰提示）→ 默写（看释义盲拼）→ 听写（仅听发音盲拼）"
+                        >
+                          {spellStyle === 'dictation' ? (
+                            <Headphones size={11} />
+                          ) : spellStyle === 'blind' ? (
+                            <EyeOff size={11} />
+                          ) : (
+                            <Eye size={11} />
+                          )}
+                          {spellStyle === 'dictation'
+                            ? '听写'
+                            : spellStyle === 'blind'
+                            ? '默写'
+                            : '跟写'}
+                        </button>
+                        <button
+                          type="button"
+                          className={`vocab-subtle-pill ${soundEnabled ? 'active' : ''}`}
+                          onClick={() => setSoundEnabled((v) => !v)}
+                          title="开关打字按键音效"
+                        >
+                          {soundEnabled ? '音效: 开' : '音效: 关'}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -965,14 +1474,21 @@ export const VocabStage: React.FC<VocabStageProps> = ({
                   <button
                     type="button"
                     className="vocab-card-stats"
+                    onClick={handleMarkTooEasy}
+                    title="熟词一键标熟，直接进入 30 天长期记忆"
+                  >
+                    标熟跳过
+                  </button>
+                  <button
+                    type="button"
+                    className="vocab-card-stats"
                     onClick={() => {
                       setSubTab('library');
                       handleOpenBookDetail(vocab.activeBook);
                     }}
-                    title="点击进入当前词书手动选词"
+                    title={`本组小节 ${sessionState.completedCount}/${sessionState.targetCount} · 今日 ${todayDone}/${vocab.dailyGoal}（点击选词）`}
                   >
-                    {studyQueue.dueCount > 0 ? `复习 ${studyQueue.dueCount} · ` : ''}
-                    今日 {todayDone}/{vocab.dailyGoal}
+                    本组 {sessionState.completedCount}/{sessionState.targetCount}
                   </button>
                   <button
                     type="button"
@@ -1012,50 +1528,44 @@ export const VocabStage: React.FC<VocabStageProps> = ({
                 )}
               </div>
 
-              {/* Study Body: Flashcard or Spelling */}
+              {/* Study Body: Flashcard or TypeWords-style Direct Typing */}
               {studyMode === 'spell' ? (
                 <div className="vocab-spell-zone">
-                  <div className="vocab-trans-box pre-wrap" style={{ fontSize: Math.max(13, fontSize - 1) }}>
-                    {currentEntry.translation}
-                  </div>
-                  <div className="vocab-spell-input-row">
-                    <input
-                      ref={spellInputRef}
-                      type="text"
-                      className={`vocab-spell-input ${spellChecked}`}
-                      placeholder="根据中文释义拼写英文单词，按 Enter 核对..."
-                      value={spellInput}
-                      onChange={(e) => {
-                        setSpellInput(e.target.value);
-                        if (spellChecked !== 'idle') setSpellChecked('idle');
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          if (spellChecked === 'correct') handleRate('known');
-                          else handleCheckSpell();
-                        }
-                      }}
-                    />
+                  {spellStyle === 'dictation' && !peekSpell && !spellCompleted ? (
                     <button
                       type="button"
-                      className="btn-primary-sm"
-                      onClick={handleCheckSpell}
-                      disabled={!spellInput.trim()}
+                      className="vocab-dictation-prompt"
+                      onClick={() => speakWord(currentEntry.word)}
                     >
-                      <CheckCircle2 size={12} /> 核对
+                      <Headphones size={16} />
+                      <span>纯听写模式：点击重听发音，直接敲键盘盲拼（Tab 偷看释义与原词）</span>
                     </button>
+                  ) : (
+                    <>
+                      <div className="vocab-trans-box pre-wrap" style={{ fontSize: Math.max(13, fontSize - 1) }}>
+                        {currentEntry.translation}
+                      </div>
+                      {currentEntry.memory && (
+                        <div className="vocab-memory-box">
+                          <Lightbulb size={13} className="vocab-memory-icon" />
+                          <span>{currentEntry.memory}</span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="tw-hint-bar">
+                    {spellCompleted ? (
+                      <span className="tw-hint-good">
+                        拼写完成！正在自动进入下一词...
+                      </span>
+                    ) : (
+                      <span>
+                        直接敲击键盘拼写 · <strong>Tab</strong> {peekSpell ? '隐藏提示' : '偷看'} ·{' '}
+                        <strong>Esc</strong> 重拼 · <strong>Cmd/Ctrl+R</strong> 重听
+                        {wrongCountInWord > 0 ? ` · 拼错 ${wrongCountInWord} 次` : ''}
+                      </span>
+                    )}
                   </div>
-                  {spellChecked === 'correct' && (
-                    <div className="vocab-spell-feedback good">
-                      拼写完全正确！再按 Enter 或点「认识」推进艾宾浩斯阶段
-                    </div>
-                  )}
-                  {spellChecked === 'wrong' && (
-                    <div className="vocab-spell-feedback wrong">
-                      正确拼写：<strong>{currentEntry.word}</strong>
-                    </div>
-                  )}
                 </div>
               ) : revealed ? (
                 <div className="vocab-meaning-panel">
@@ -1358,7 +1868,7 @@ export const VocabStage: React.FC<VocabStageProps> = ({
             </span>
           </div>
 
-          {/* Search + Sort Bar */}
+          {/* Search + Clean Sort Dropdown */}
           <div className="vocab-picker-head">
             <div className="jump-search-box vocab-picker-search">
               <Search size={12} />
@@ -1378,25 +1888,22 @@ export const VocabStage: React.FC<VocabStageProps> = ({
                 </button>
               )}
             </div>
-            <div className="vocab-sort-pills">
-              {(
-                [
-                  { id: 'default', label: '默认' },
-                  { id: 'az', label: 'A→Z' },
-                  { id: 'za', label: 'Z→A' },
-                  { id: 'unlearned', label: '未学' },
-                ] as const
-              ).map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`scope-pill-btn ${pickerSort === s.id ? 'active' : ''}`}
-                  onClick={() => setPickerSort(s.id)}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
+            <select
+              className="vocab-mini-select vocab-sort-select"
+              value={pickerSort}
+              onChange={(e) => {
+                const next = e.target.value as WordSortMode;
+                setPickerSort(next);
+                if (next === 'random') setPickerRandomSeed(Date.now());
+              }}
+              title="切换词表排序方式"
+            >
+              <option value="default">默认排序</option>
+              <option value="az">A → Z</option>
+              <option value="za">Z → A</option>
+              <option value="unlearned">未学优先</option>
+              <option value="random">随机打乱</option>
+            </select>
           </div>
 
           {/* A-Z Grouped Collapsible Word List */}
@@ -1412,22 +1919,34 @@ export const VocabStage: React.FC<VocabStageProps> = ({
               ) : (
                 groupedInspectEntries.map((group) => {
                   const isCollapsed = Boolean(collapsedLetters[group.letter]);
+                  const allGroupChecked =
+                    group.items.length > 0 &&
+                    group.items.every((it) => draftSet.has(it.word.toLowerCase()));
                   return (
                     <div key={group.letter} className="vocab-az-group">
-                      <button
-                        type="button"
-                        className="vocab-az-header"
-                        onClick={() =>
-                          setCollapsedLetters((prev) => ({
-                            ...prev,
-                            [group.letter]: !prev[group.letter],
-                          }))
-                        }
-                      >
-                        {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                        <span className="vocab-az-letter">{group.letter}</span>
-                        <span className="vocab-az-count">{group.items.length}</span>
-                      </button>
+                      <div className="vocab-az-header-row">
+                        <button
+                          type="button"
+                          className="vocab-az-header"
+                          onClick={() =>
+                            setCollapsedLetters((prev) => ({
+                              ...prev,
+                              [group.letter]: !prev[group.letter],
+                            }))
+                          }
+                        >
+                          {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                          <span className="vocab-az-letter">{group.letter}</span>
+                          <span className="vocab-az-count">{group.items.length}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="composer-link vocab-az-select-all"
+                          onClick={() => toggleSelectGroup(group.items)}
+                        >
+                          {allGroupChecked ? '取消本组' : '全选本组'}
+                        </button>
+                      </div>
 
                       {!isCollapsed &&
                         group.items.map((entry) => {
@@ -1438,14 +1957,17 @@ export const VocabStage: React.FC<VocabStageProps> = ({
                             <div
                               key={entry.word}
                               className={`vocab-picker-row ${checked ? 'active' : ''}`}
-                              onClick={() => toggleDraftWord(entry.word)}
+                              onClick={(e) => toggleDraftWord(entry.word, e.shiftKey)}
                             >
                               <input
                                 type="checkbox"
                                 className="vocab-picker-check"
                                 checked={checked}
-                                onChange={() => toggleDraftWord(entry.word)}
-                                onClick={(e) => e.stopPropagation()}
+                                onChange={() => {}}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleDraftWord(entry.word, e.shiftKey);
+                                }}
                               />
                               <div className="vocab-picker-row-main">
                                 <span className="vocab-picker-word">{entry.word}</span>
@@ -1457,14 +1979,12 @@ export const VocabStage: React.FC<VocabStageProps> = ({
                                 </span>
                               </div>
                               <div className="vocab-picker-row-right">
-                                {prog ? (
-                                  <span className="vocab-picker-stage">阶段{prog.stage + 1}</span>
-                                ) : (
-                                  <span className="vocab-picker-stage muted">未学</span>
+                                {prog && (
+                                  <span className="vocab-picker-stage">阶{prog.stage + 1}</span>
                                 )}
                                 <button
                                   type="button"
-                                  className="composer-link accent"
+                                  className="composer-link accent vocab-picker-go"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     onUpdateVocab((prev) => ({
@@ -1473,6 +1993,7 @@ export const VocabStage: React.FC<VocabStageProps> = ({
                                     }));
                                     setForcedWord(entry);
                                     setRevealed(false);
+                                    resetTypingState();
                                     setInspectBookId(null);
                                     setSubTab('study');
                                   }}
@@ -1490,28 +2011,49 @@ export const VocabStage: React.FC<VocabStageProps> = ({
             </div>
           )}
 
-          {/* Fixed Bottom Action Bar (Momo-style: 顺选 / 随机 / 加入记忆) */}
+          {/* Fixed Bottom Action Bar (Always pinned inside panel) */}
           <div className="vocab-picker-footer">
+            <select
+              className="vocab-mini-select"
+              value={pickerBatchSize}
+              onChange={(e) => setPickerBatchSize(Number(e.target.value) || 20)}
+              title="设置本次顺选/随机选词数量（也是本组结算词数）"
+            >
+              {[10, 15, 20, 30, 50].map((n) => (
+                <option key={n} value={n}>
+                  {n} 词/组
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               className="btn-ghost-sm"
               onClick={() => handleAutoSelectWords('sequential')}
             >
-              顺选 {vocab.dailyGoal} 词
+              顺选
             </button>
             <button
               type="button"
               className="btn-ghost-sm"
               onClick={() => handleAutoSelectWords('random')}
             >
-              <Shuffle size={11} /> 随机选词
+              <Shuffle size={11} /> 随机选
             </button>
+            {draftSelected.length > 0 && (
+              <button
+                type="button"
+                className="composer-link"
+                onClick={() => setDraftSelected([])}
+              >
+                清空
+              </button>
+            )}
             <button
               type="button"
               className="btn-primary-sm vocab-picker-confirm"
               onClick={handleConfirmSelectedWords}
             >
-              开始记忆 ({draftSelected.length}/{vocab.dailyGoal})
+              {draftSelected.length > 0 ? `开始背这 ${draftSelected.length} 词` : '开始记忆'}
             </button>
           </div>
         </div>

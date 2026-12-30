@@ -53,6 +53,8 @@ export interface ElectronAPI {
   vocabLookupWords: (words: string[]) => Promise<unknown>;
   vocabInstallBook: (bookId: string) => Promise<unknown>;
   vocabUninstallBook: (bookId: string) => Promise<unknown>;
+  openStudyPlanWindow: (url?: string) => Promise<{ ok: boolean; url: string }>;
+  getStudyPlanSyncId: () => Promise<string | null>;
 }
 
 const api: ElectronAPI = {
@@ -108,6 +110,8 @@ const api: ElectronAPI = {
   vocabLookupWords: (words) => ipcRenderer.invoke('vocab:lookupWords', words),
   vocabInstallBook: (bookId) => ipcRenderer.invoke('vocab:installBook', bookId),
   vocabUninstallBook: (bookId) => ipcRenderer.invoke('vocab:uninstallBook', bookId),
+  openStudyPlanWindow: (url) => ipcRenderer.invoke('studyPlan:open', url),
+  getStudyPlanSyncId: () => ipcRenderer.invoke('studyPlan:getSyncId'),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);

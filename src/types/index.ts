@@ -220,6 +220,12 @@ export interface AppSettings {
   ttsApiKey: string;
   ttsModel: string;
   ttsApiVoice: string;
+
+  // 冲刺计划 Pro (study-plan) 内嵌与 Supabase 云同步
+  studyPlanUrl?: string;
+  studyPlanSyncId?: string;
+  studyPlanSupabaseUrl?: string;
+  studyPlanSupabaseKey?: string;
 }
 
 export interface AppState {
@@ -321,6 +327,9 @@ export interface ElectronAPI {
   vocabLookupWords: (words: string[]) => Promise<VocabEntry[]>;
   vocabInstallBook: (bookId: VocabBookTag) => Promise<{ ok: boolean; message: string; status?: EcdictStatus }>;
   vocabUninstallBook: (bookId: VocabBookTag) => Promise<{ ok: boolean; message: string; status?: EcdictStatus }>;
+  // Embedded StudyPlan Pro window IPC
+  openStudyPlanWindow: (url?: string) => Promise<{ ok: boolean; url: string }>;
+  getStudyPlanSyncId: () => Promise<string | null>;
 }
 
 declare global {

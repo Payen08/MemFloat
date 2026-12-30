@@ -194,6 +194,111 @@ let allInstalledBooksIndexed = false;
 const bookCache = new Map<string, VocabEntry[]>();
 const globalWordIndex = new Map<string, VocabEntry>();
 
+interface BundledBookMeta {
+  id: string;
+  name: string;
+  description: string;
+  category: '核心词书' | '考试词汇' | '基础教材' | '自定义';
+  difficulty: 'beginner' | 'intermediate' | 'advanced' | 'expert';
+  words: string[];
+}
+
+interface CompactDictItem {
+  w: string;
+  p?: string;
+  t: string;
+  d?: string;
+  m?: string;
+  e?: string;
+  ph?: string[];
+  dr?: string[];
+  tg?: string[];
+}
+
+let bundledBooksMeta: BundledBookMeta[] | null = null;
+let bundleAttempted = false;
+
+function findVocabBundlePath(): string | null {
+  const candidates = [
+    path.join(app.getAppPath(), 'resources', 'vocab', 'vocab-bundle.json.gz'),
+    path.join(process.cwd(), 'resources', 'vocab', 'vocab-bundle.json.gz'),
+    path.join(__dirname, '..', 'resources', 'vocab', 'vocab-bundle.json.gz'),
+    path.join(process.resourcesPath || '', 'vocab', 'vocab-bundle.json.gz'),
+  ];
+  for (const fp of candidates) {
+    try {
+      if (fp && fs.existsSync(fp)) return fp;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+/**
+ * Load TypeWords-style deduplicated single-file vocab-bundle.json.gz (~3-5MB)
+ * Populates all 12 books and global O(1) word index in one fast gunzip pass.
+ */
+function ensureVocabBundleLoaded(): boolean {
+  if (bundledBooksMeta) return true;
+  if (bundleAttempted) return false;
+  bundleAttempted = true;
+
+  const bundlePath = findVocabBundlePath();
+  if (!bundlePath) return false;
+
+  try {
+    const gzBuf = fs.readFileSync(bundlePath);
+    const jsonStr = zlib.gunzipSync(gzBuf).toString('utf-8');
+    const parsed = JSON.parse(jsonStr) as {
+      version?: number;
+      books?: BundledBookMeta[];
+      dict?: Record<string, CompactDictItem>;
+    };
+    if (!parsed.books || !parsed.dict) return false;
+
+    const entryByKey = new Map<string, VocabEntry>();
+    for (const [key, item] of Object.entries(parsed.dict)) {
+      const entry: VocabEntry = {
+        word: item.w,
+        phonetic: item.p || '',
+        definition: item.d || '',
+        translation: item.t || '',
+        memory: item.m,
+        example: item.e,
+        phrases: item.ph,
+        derivedWords: item.dr,
+        collins: 0,
+        oxford: false,
+        tags: item.tg || [],
+        bnc: 0,
+        frq: 0,
+        exchange: '',
+      };
+      entryByKey.set(key, entry);
+      if (!globalWordIndex.has(key)) {
+        globalWordIndex.set(key, entry);
+      }
+    }
+
+    for (const b of parsed.books) {
+      const list: VocabEntry[] = [];
+      for (const wKey of b.words) {
+        const hit = entryByKey.get(wKey);
+        if (hit) list.push(hit);
+      }
+      bookCache.set(b.id, list);
+    }
+
+    bundledBooksMeta = parsed.books;
+    allInstalledBooksIndexed = true;
+    return true;
+  } catch (err) {
+    console.warn('[Vocab] Failed to load vocab-bundle.json.gz:', err);
+    return false;
+  }
+}
+
 function getEcdictDir(): string {
   const dir = path.join(app.getPath('userData'), 'memfloat-data', 'ecdict');
   if (!fs.existsSync(dir)) {
@@ -711,47 +816,66 @@ async function loadCsvFile(
 }
 
 function buildBookCatalog(): VocabBookInfo[] {
+  ensureVocabBundleLoaded();
   const books: VocabBookInfo[] = [];
 
-  // 1. 必学进阶词 (essential-advanced-words.json)
-  const essentialPath = findEssentialWordsJsonPath();
-  const hasEssential = Boolean(essentialPath);
-  const essentialCached = bookCache.get('essential-advanced');
-  if (hasEssential) {
-    books.push({
-      id: 'essential-advanced',
-      name: '必学进阶词',
-      description: '考研高频核心词，含词根助记、历年真题例句与派生词',
-      category: '核心词书',
-      difficulty: 'advanced',
-      total: essentialCached ? essentialCached.length : 2331,
-      sizeLabel: '本地已装',
-      source: 'essential',
-      available: true,
-      installed: true,
-      removable: false,
-    });
-  }
+  if (bundledBooksMeta && bundledBooksMeta.length > 0) {
+    for (const b of bundledBooksMeta) {
+      const cached = bookCache.get(b.id);
+      books.push({
+        id: b.id,
+        name: b.name,
+        description: b.description,
+        category: b.category,
+        difficulty: b.difficulty,
+        total: cached ? cached.length : b.words.length,
+        sizeLabel: '内置',
+        source: b.id === 'essential-advanced' ? 'essential' : 'dict-master',
+        available: true,
+        installed: true,
+        removable: false,
+      });
+    }
+  } else {
+    // Fallback: individual essential-advanced-words.json + dict-master zips
+    const essentialPath = findEssentialWordsJsonPath();
+    const hasEssential = Boolean(essentialPath);
+    const essentialCached = bookCache.get('essential-advanced');
+    if (hasEssential) {
+      books.push({
+        id: 'essential-advanced',
+        name: '必学进阶词',
+        description: '考研高频核心词，含词根助记、历年真题例句与派生词',
+        category: '核心词书',
+        difficulty: 'advanced',
+        total: essentialCached ? essentialCached.length : 2331,
+        sizeLabel: '本地已装',
+        source: 'essential',
+        available: true,
+        installed: true,
+        removable: false,
+      });
+    }
 
-  // 2. Always expose ALL dict-master exam books (installed locally OR one-click on-demand download)
-  for (const def of DICT_MASTER_BOOKS) {
-    const resolved = resolveDictMasterZipPath(def.file);
-    const cached = bookCache.get(def.id);
-    const ecCount = ecdictTagCounts[def.ecdictTag] || 0;
-    const isInstalled = Boolean(resolved) || ecCount > 0;
-    books.push({
-      id: def.id,
-      name: def.name,
-      description: def.description,
-      category: def.category,
-      difficulty: def.difficulty,
-      total: cached ? cached.length : resolved ? def.fallbackTotal : ecCount > 0 ? ecCount : def.fallbackTotal,
-      sizeLabel: resolved ? '已安装' : ecCount > 0 ? 'ECDICT' : '按需下载 (~1MB)',
-      source: resolved ? 'dict-master' : ecCount > 0 ? 'ecdict' : 'dict-master',
-      available: true,
-      installed: isInstalled,
-      removable: Boolean(resolved?.removable),
-    });
+    for (const def of DICT_MASTER_BOOKS) {
+      const resolved = resolveDictMasterZipPath(def.file);
+      const cached = bookCache.get(def.id);
+      const ecCount = ecdictTagCounts[def.ecdictTag] || 0;
+      const isInstalled = Boolean(resolved) || ecCount > 0;
+      books.push({
+        id: def.id,
+        name: def.name,
+        description: def.description,
+        category: def.category,
+        difficulty: def.difficulty,
+        total: cached ? cached.length : resolved ? def.fallbackTotal : ecCount > 0 ? ecCount : def.fallbackTotal,
+        sizeLabel: resolved ? '已安装' : ecCount > 0 ? 'ECDICT' : '按需下载 (~1MB)',
+        source: resolved ? 'dict-master' : ecCount > 0 ? 'ecdict' : 'dict-master',
+        available: true,
+        installed: isInstalled,
+        removable: Boolean(resolved?.removable),
+      });
+    }
   }
 
   // 3. ECDICT 牛津 3000 & 全词库（如果已同步/导入 ECDICT）
@@ -1062,8 +1186,14 @@ export async function queryEcdictBook(
   offset = 0
 ): Promise<{ entries: VocabEntry[]; total: number }> {
   await ensureEcdictLoaded();
+  ensureVocabBundleLoaded();
 
   const book = rawBook === 'ky' ? 'kaoyan' : rawBook === 'gk' ? 'gaozhong' : rawBook;
+
+  const preloaded = bookCache.get(book);
+  if (preloaded && preloaded.length > 0) {
+    return { entries: preloaded.slice(offset, offset + limit), total: preloaded.length };
+  }
 
   if (book === 'essential-advanced') {
     const list = loadEssentialAdvancedBook();

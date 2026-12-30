@@ -8,6 +8,7 @@ import {
   Menu,
   nativeImage,
   screen,
+  shell,
 } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -32,6 +33,8 @@ import {
 } from './vocabEngine';
 
 let mainWindow: BrowserWindow | null = null;
+let studyPlanWindow: BrowserWindow | null = null;
+const DEFAULT_STUDY_PLAN_URL = 'https://payen08.github.io/study-plan/';
 let tray: Tray | null = null;
 let windowState: WindowState = {
   width: 520,
@@ -203,6 +206,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      webviewTag: true,
     },
   });
 
@@ -597,6 +601,73 @@ function setupIPC() {
 
   ipcMain.handle('vocab:uninstallBook', async (_event, bookId: string) => {
     return uninstallVocabBook(bookId);
+  });
+
+  // Embedded full StudyPlan Pro window (zero-rewrite integration with persistent session)
+  ipcMain.handle('studyPlan:open', async (_event, customUrl?: string) => {
+    const targetUrl =
+      typeof customUrl === 'string' && /^https?:\/\//i.test(customUrl.trim())
+        ? customUrl.trim()
+        : DEFAULT_STUDY_PLAN_URL;
+
+    if (studyPlanWindow && !studyPlanWindow.isDestroyed()) {
+      if (studyPlanWindow.isMinimized()) studyPlanWindow.restore();
+      const currentUrl = studyPlanWindow.webContents.getURL();
+      if (customUrl && currentUrl && !currentUrl.startsWith(targetUrl)) {
+        studyPlanWindow.loadURL(targetUrl);
+      }
+      studyPlanWindow.show();
+      studyPlanWindow.focus();
+      return { ok: true, url: targetUrl };
+    }
+
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const { width: screenW, height: screenH } = primaryDisplay.workAreaSize;
+    const winW = Math.min(1260, Math.max(960, screenW - 120));
+    const winH = Math.min(840, Math.max(660, screenH - 80));
+
+    studyPlanWindow = new BrowserWindow({
+      width: winW,
+      height: winH,
+      minWidth: 760,
+      minHeight: 540,
+      title: '冲刺计划 Pro · Study Plan',
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+      autoHideMenuBar: true,
+      backgroundColor: '#f8fafc',
+      webPreferences: {
+        partition: 'persist:study-plan',
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+
+    studyPlanWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) {
+        shell.openExternal(url);
+      }
+      return { action: 'deny' };
+    });
+
+    studyPlanWindow.loadURL(targetUrl);
+    studyPlanWindow.on('closed', () => {
+      studyPlanWindow = null;
+    });
+
+    return { ok: true, url: targetUrl };
+  });
+
+  ipcMain.handle('studyPlan:getSyncId', async () => {
+    if (!studyPlanWindow || studyPlanWindow.isDestroyed()) return null;
+    try {
+      const id = await studyPlanWindow.webContents.executeJavaScript(
+        'window.localStorage.getItem("study_sync_id")',
+        true
+      );
+      return typeof id === 'string' && id.trim() ? id.trim() : null;
+    } catch {
+      return null;
+    }
   });
 }
 

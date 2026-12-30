@@ -42,6 +42,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ttsApiKey: '',
   ttsModel: 'tts-1',
   ttsApiVoice: 'nova',
+
+  studyPlanUrl: 'https://payen08.github.io/study-plan/',
+  studyPlanSyncId: 'payen',
+  studyPlanSupabaseUrl: 'https://atpywxgykzhgtzhdpqbe.supabase.co',
+  studyPlanSupabaseKey:
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF0cHl3eGd5a3poZ3R6aGRwcWJlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQ3NTAxNzYsImV4cCI6MjA4MDMyNjE3Nn0.UCd3qH2xpR7BpDFkCHUBkEgHXkj3uG1hUW-qMZ7Ys7s',
 };
 
 export function createDemoDocuments(): MaterialDocument[] {

@@ -3649,15 +3649,16 @@ body,
 }
 
 .vocab-picker-panel {
-  flex: 1;
-  min-height: 0;
-  padding: 12px 14px;
+  height: calc(100vh - 116px);
+  min-height: 280px;
+  padding: 12px 14px 10px;
   border-radius: var(--radius-lg);
   background: var(--card-solid);
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow: hidden;
 }
 
 .vocab-picker-sync-tip {
@@ -3694,29 +3695,37 @@ body,
 .vocab-picker-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
   flex: 1;
-  max-height: 290px;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
 }
 
 .vocab-picker-row {
-  padding: 7px 10px;
+  padding: 7px 8px;
   border-radius: var(--radius-sm);
-  background: var(--field-bg);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   cursor: pointer;
-  transition: background 0.14s ease;
+  transition: background 0.12s ease;
 }
 .vocab-picker-row:hover {
-  background: var(--field-bg-hover);
+  background: var(--field-bg);
 }
 .vocab-picker-row.active {
   background: var(--accent-soft);
+}
+.vocab-picker-go {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.vocab-picker-row:hover .vocab-picker-go,
+.vocab-picker-row.active .vocab-picker-go {
+  opacity: 1;
 }
 
 .vocab-picker-row-main {
@@ -4092,21 +4101,36 @@ body,
   gap: 4px;
 }
 
+.vocab-az-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  background: var(--card-solid);
+  z-index: 1;
+  padding: 2px 4px;
+}
+
 .vocab-az-header {
   border: none;
   background: transparent;
   color: var(--accent);
   font-size: 11.5px;
   font-weight: 700;
-  padding: 4px 4px;
+  padding: 2px 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   cursor: pointer;
-  position: sticky;
-  top: 0;
-  background: var(--card-solid);
-  z-index: 1;
+}
+
+.vocab-az-select-all {
+  font-size: 11px;
+  opacity: 0.72;
+}
+.vocab-az-select-all:hover {
+  opacity: 1;
 }
 
 .vocab-az-letter {
@@ -4132,7 +4156,9 @@ body,
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-top: 6px;
+  padding-top: 8px;
+  flex-shrink: 0;
+  background: var(--card-solid);
 }
 
 .vocab-picker-confirm {
@@ -4191,4 +4217,421 @@ body,
   gap: 8px;
   color: var(--text-muted);
   font-size: var(--fs-xs);
+}
+
+/* TypeWords-Style Direct Letter-by-Letter Typing Stage */
+.tw-word-stage {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  user-select: none;
+  transition: transform 0.15s ease;
+}
+
+.tw-word-stage.shake {
+  animation: twShake 0.28s ease-in-out;
+}
+
+.tw-word-stage.done .tw-char {
+  color: var(--green);
+}
+
+@keyframes twShake {
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-5px); }
+  48% { transform: translateX(5px); }
+  74% { transform: translateX(-3px); }
+}
+
+.tw-char {
+  display: inline-block;
+  min-width: 0.55em;
+  text-align: center;
+  transition: color 0.1s ease, opacity 0.1s ease;
+}
+
+.tw-char.typed {
+  color: var(--green);
+}
+
+.tw-char.pending {
+  color: var(--text-muted);
+  opacity: 0.36;
+}
+
+.tw-char.hidden {
+  color: var(--text-muted);
+  opacity: 0.45;
+  margin: 0 1px;
+}
+
+.tw-char.cursor {
+  color: var(--accent);
+  opacity: 0.85;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.tw-char.wrong {
+  color: var(--red);
+  box-shadow: inset 0 -2px 0 var(--red);
+}
+
+.tw-hint-bar {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 4px 2px;
+}
+
+.tw-hint-good {
+  color: var(--green);
+  font-weight: 600;
+}
+
+/* Pure Dictation Prompt, Sort Dropdown & Chapter Session Settlement Card */
+.vocab-sort-select {
+  height: 32px;
+  padding: 0 10px;
+  background: var(--field-bg);
+  flex-shrink: 0;
+}
+
+.vocab-dictation-prompt {
+  border: none;
+  min-height: 76px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--field-bg);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.vocab-dictation-prompt:hover {
+  background: var(--field-bg-hover);
+  color: var(--accent);
+}
+
+.vocab-summary-card {
+  flex: 1;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--card-solid);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vocab-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vocab-summary-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.vocab-summary-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.vocab-summary-wrong-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--field-bg);
+}
+
+.vocab-summary-wrong-chip {
+  border: none;
+  background: var(--card-solid);
+  color: var(--text);
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.vocab-summary-wrong-chip span {
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+
+.vocab-summary-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+}
+
+/* StudyPlan Pro Embedded & Supabase Sync Popover (Zero-Border) */
+.studyplan-popover {
+  position: fixed;
+  top: 52px;
+  right: 14px;
+  width: min(390px, calc(100vw - 28px));
+  max-height: calc(100vh - 76px);
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--card-solid);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 60;
+}
+
+.studyplan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.studyplan-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studyplan-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.studyplan-title {
+  font-size: var(--fs-title);
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.studyplan-countdown {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.studyplan-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.studyplan-config-box {
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--field-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.studyplan-config-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.studyplan-config-row label {
+  width: 52px;
+  flex-shrink: 0;
+}
+
+.studyplan-config-row input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--card-solid);
+  color: var(--text);
+  padding: 5px 8px;
+  font-size: var(--fs-xs);
+  outline: none;
+}
+
+.studyplan-config-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.studyplan-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 0;
+  flex: 1;
+}
+
+.studyplan-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.studyplan-subhead strong {
+  color: var(--text);
+}
+
+.studyplan-empty {
+  padding: 20px 12px;
+  border-radius: var(--radius-md);
+  background: var(--field-bg);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.studyplan-empty.error {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.studyplan-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.studyplan-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.studyplan-task-row:hover {
+  background: var(--field-bg);
+}
+
+.studyplan-check-icon {
+  color: var(--text-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.studyplan-check-icon.checked {
+  color: var(--green);
+  opacity: 1;
+}
+
+.studyplan-task-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.studyplan-task-row.done .studyplan-task-text {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.studyplan-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+/* In-App Embedded StudyPlan Pro Full View */
+.studyplan-embedded-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--surface-solid);
+  display: flex;
+  flex-direction: column;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.studyplan-embedded-bar {
+  height: 44px;
+  padding: 0 12px;
+  background: var(--card-solid);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.studyplan-embedded-left,
+.studyplan-embedded-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.studyplan-embedded-title {
+  font-size: var(--fs-title);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.studyplan-embedded-frame-wrap {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+}
+
+.studyplan-webview {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: var(--surface-solid);
 }

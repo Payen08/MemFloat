@@ -27,6 +27,8 @@ import {
   Search,
   Repeat,
   BookA,
+  CalendarCheck2,
+  ExternalLink,
 } from 'lucide-react';
 import {
   AiEvaluationResult,
@@ -58,6 +60,8 @@ import { DisplayPopover } from './components/DisplayPopover';
 import { QuickImportModal } from './components/QuickImportModal';
 import { ManagerCenter } from './components/ManagerCenter';
 import { SettingsModal } from './components/SettingsModal';
+import { StudyPlanModal } from './components/StudyPlanModal';
+import { StudyPlanView } from './components/StudyPlanView';
 
 const LOCAL_STORAGE_KEY = 'memfloat_app_state_v1';
 
@@ -100,6 +104,8 @@ export default function App() {
   const [showQuickImport, setShowQuickImport] = useState(false);
   const [showManager, setShowManager] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showStudyPlan, setShowStudyPlan] = useState(false);
+  const [showStudyPlanView, setShowStudyPlanView] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [answerRevealSignal, setAnswerRevealSignal] = useState(0);
@@ -222,11 +228,11 @@ export default function App() {
     return () => window.cancelAnimationFrame(raf);
   }, [showJumpPopover, unitFilter, jumpSearch]);
 
-  // Expand window nicely when Manager Center or Settings opens
+  // Expand window nicely when Manager Center, Settings, or Embedded StudyPlan opens
   useEffect(() => {
     if (!hydrated || !window.electronAPI) return;
-    window.electronAPI.setModalMode(showManager || showSettings);
-  }, [showManager, showSettings, hydrated]);
+    window.electronAPI.setModalMode(showManager || showSettings || showStudyPlanView);
+  }, [showManager, showSettings, showStudyPlanView, hydrated]);
 
   // Sync native macOS Vibrancy & native window shadow
   useEffect(() => {
@@ -1289,6 +1295,18 @@ export default function App() {
         </div>
 
         <div className="topbar-actions no-drag">
+          <button
+            className={`icon-btn ${showStudyPlanView ? 'active' : ''}`}
+            onClick={() => {
+              setShowStudyPlanView(true);
+              setShowMoreMenu(false);
+              setShowModeMenu(false);
+              setShowDocMenu(false);
+            }}
+            title="打开冲刺计划 Pro"
+          >
+            <CalendarCheck2 size={14} />
+          </button>
           {state.activeMode !== 'vocab' && (
             <>
               <button
@@ -1699,6 +1717,26 @@ export default function App() {
               <span>{state.activeMode === 'vocab' ? '返回文档背诵' : '英语单词 & 艾宾浩斯曲线'}</span>
             </button>
             <button
+              className="menu-item"
+              onClick={() => {
+                setShowMoreMenu(false);
+                setShowStudyPlan(true);
+              }}
+            >
+              <CalendarCheck2 size={14} />
+              <span>冲刺计划今日同步 (Supabase)</span>
+            </button>
+            <button
+              className="menu-item"
+              onClick={() => {
+                setShowMoreMenu(false);
+                setShowStudyPlanView(true);
+              }}
+            >
+              <ExternalLink size={14} />
+              <span>打开「冲刺计划 Pro」（应用内）</span>
+            </button>
+            <button
               className={`menu-item ${state.settings.ttsLoop ? 'active' : ''}`}
               onClick={() => {
                 setState((prev) => ({
@@ -1801,6 +1839,16 @@ export default function App() {
                   <span className="mode-grid-desc">{m.desc}</span>
                 </button>
               ))}
+              <button
+                className={`mode-grid-item ${showStudyPlanView ? 'active' : ''}`}
+                onClick={() => {
+                  setShowModeMenu(false);
+                  setShowStudyPlanView(true);
+                }}
+              >
+                <span className="mode-grid-name">冲刺计划 Pro</span>
+                <span className="mode-grid-desc">日历计划、多维笔记与 Supabase 同步</span>
+              </button>
             </div>
           </div>
         </div>
@@ -2087,6 +2135,57 @@ export default function App() {
 
       {/* Toast Notification */}
       {toast && <div className="toast-pill">{toast}</div>}
+
+      {/* StudyPlan Pro Supabase Today Sync Modal */}
+      {showStudyPlan && (() => {
+        const d = new Date();
+        const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+          d.getDate()
+        ).padStart(2, '0')}`;
+        const todayReciteCount = state.records
+          .filter((r) => r.date === todayStr)
+          .reduce((sum, r) => sum + (r.reciteCount || 1), 0);
+        const vocabLog = (state.vocab?.dailyLogs || []).find((l) => l.date === todayStr);
+        const todayVocabCount = (vocabLog?.learned || 0) + (vocabLog?.reviewed || 0);
+        return (
+          <StudyPlanModal
+            settings={state.settings}
+            todayReciteCount={todayReciteCount}
+            todayVocabCount={todayVocabCount}
+            onUpdateSettings={(patch) =>
+              setState((prev) => ({
+                ...prev,
+                settings: { ...prev.settings, ...patch },
+              }))
+            }
+            onOpenInApp={() => setShowStudyPlanView(true)}
+            onToast={showToast}
+            onClose={() => setShowStudyPlan(false)}
+          />
+        );
+      })()}
+
+      {/* Embedded In-App StudyPlan Pro Full View */}
+      {showStudyPlanView && (() => {
+        const d = new Date();
+        const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+          d.getDate()
+        ).padStart(2, '0')}`;
+        const todayReciteCount = state.records
+          .filter((r) => r.date === todayStr)
+          .reduce((sum, r) => sum + (r.reciteCount || 1), 0);
+        const vocabLog = (state.vocab?.dailyLogs || []).find((l) => l.date === todayStr);
+        const todayVocabCount = (vocabLog?.learned || 0) + (vocabLog?.reviewed || 0);
+        return (
+          <StudyPlanView
+            settings={state.settings}
+            todayReciteCount={todayReciteCount}
+            todayVocabCount={todayVocabCount}
+            onToast={showToast}
+            onClose={() => setShowStudyPlanView(false)}
+          />
+        );
+      })()}
 
       {/* Display Popover */}
       {showDisplayPopover && (
